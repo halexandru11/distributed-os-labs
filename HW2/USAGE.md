@@ -385,21 +385,25 @@ static void hybrid_ij_k_reduction(const Problem *p) {
     }
 }
 
-static void hybrid_i_jk_atomic(const Problem *p) {
+static void hybrid_i_jk_reduction(const Problem *p) {
   schedule_at(p, 0);
 #pragma omp parallel for num_threads(p->threads[0])                            \
     schedule(runtime) default(none) shared(p)
   for (int i = 0; i < p->n; ++i) {
     schedule_at(p, 1);
-#pragma omp parallel for collapse(2) num_threads(p->threads[1])                \
-    schedule(runtime) default(none) shared(p, i)
-    for (int64_t j = 0; j < p->r; ++j)
-      for (int64_t k = 0; k < p->m; ++k) {
-        scalar term = p->a[(size_t)i * p->m + k] * b_at(p, k, j);
-#pragma omp atomic update
-        p->c[(size_t)i * p->r + j] += term;
-      }
+    reduce_collapsed_row(p, i);
   }
+}
+
+static void reduce_collapsed_row(const Problem *p, int i) {
+  size_t count = (size_t)p->r;
+  scalar *row = p->c + (size_t)i * p->r;
+#pragma omp parallel for collapse(2) num_threads(p->threads[1])                \
+    schedule(runtime) default(none) shared(p, i, count)                       \
+    reduction(+ : row[:count])
+  for (int64_t j = 0; j < p->r; ++j)
+    for (int64_t k = 0; k < p->m; ++k)
+      row[j] += p->a[(size_t)i * p->m + k] * b_at(p, k, j);
 }
 ```
 
@@ -417,7 +421,7 @@ static void hybrid_i_jk_atomic(const Problem *p) {
 
 ![H2: Outer workers own rows. Each row gets a child team sharing its flattened (j,k) products.](figures/usage/h2.svg)
 
-**Tell the professor.** The outer team splits rows. Each row gets an inner team that shares a flat product queue and uses atomic updates.
+**Tell the professor.** The outer team splits rows. Each row gets an inner team that shares a flat product queue and reduces private row arrays.
 
 [Explore H2 interactively](USAGE.html#h2) · Expected probe: `[2, 2, 0]`; every C cell = **4**.
 
@@ -435,4 +439,4 @@ walkthrough, selecting a chunk shows how its q values map back to the loop
 indices and destination cells.
 
 A whole-cell owner stores its answer directly. A parallel k-loop reduces private
-sums. In these examples, a collapsed group containing k performs an atomic update for each product.
+sums. The collapse jk and collapse ijk examples use atomic updates. The hybrid i/jk example uses an OpenMP array reduction.

@@ -1,4 +1,4 @@
-# HW2 — Metodologia studiului experimental
+# HW2: Metodologia studiului experimental
 
 [Utilizare și algoritmi](README.md) · [Rezultate și concluzii](results/study/report.md) · [CSV agregat](results/study/summary.csv)
 
@@ -10,10 +10,10 @@
 | 2 combinații bonus | hybrid ij/k și i/jk |
 | Referință secvențială și corectitudine | verificarea fiecărui element după fiecare încălzire/repetare; teste cu oracle Python |
 | Măsurare doar calcule | timer în jurul apelului nucleului; pregătirea datelor și verificarea sunt separate |
-| Dimensiuni pe scară logaritmică | pătrate 10³, 100³, 1000³; forme dreptunghiulare cu raport 100:1 |
-| n mult mai mare decât m | (1000,10,10), (1000,10,1000) |
-| m mult mai mare decât n | (10,1000,10), (10,1000,1000) |
-| r mult mai mare decât n,m | (10,10,1000) |
+| Dimensiuni pe scară logaritmică | cuburi 10³ și 100³; forme inegale până la dimensiunea 10000 |
+| n mult mai mare decât m | (1000,13,29), (1000,23,800), (10000,20,10000) |
+| m mult mai mare decât n | (17,1000,31), (19,1000,700), (50,10000,80) |
+| r mult mai mare decât n,m | (11,27,1000) |
 | 5 serii aleatoare | seed-uri 1001–1005; aceleași perechi pentru variante/platforme |
 | Intrări „best” și „worst” | zeros și UINT64_MAX în campaniile dimensiuni și schedule |
 | Repetări și medii | 5 repetări după o încălzire; media repetărilor, apoi media pe seed-uri |
@@ -31,18 +31,24 @@ Enunțul cere o submulțime reprezentativă a unui domeniu de parametri foarte m
 
 | Campanie | Forme (n,m,r) | Variante | GP | Intrări | Alte variabile |
 | --- | --- | --- | --- | --- | --- |
-| dimensions | cele 8 forme de mai sus | toate 12 + seq | 4 | 5 random + zeros + max | static, B row |
-| threads | (100,100,100) | toate 12 + seq | consecutiv 1–2×CPU logice, minimum 8 | 5 random | static, B row |
-| scaling | (300,300,300) | i, collapse ij + seq | aceeași plajă consecutivă | 5 random | static, B row |
-| schedules | (10,10,10) | toate 12 + seq | 4 | 5 random + zeros + max | cele 7 schedule-uri |
-| schedules_large | (300,300,300) | i, collapse ij + seq | 4 | 5 random + zeros + max | cele 7 schedule-uri |
-| layout | (100,100,100) | toate 12 + seq | 4 | 5 random | B row/transposed |
-| layout_large | (1000,1000,1000) | i, collapse ij + seq | 4 | 1 random | B row/transposed |
-| allocation | (10,10,10) | cele 6 variante nested/hybrid + seq | total 8 | 5 random | 3 repartizări × static/mixed per nivel |
+| dimensions | (10,10,10), (100,100,100), (37,83,59), (1000,13,29), (1000,23,800), (17,1000,31), (19,1000,700), (11,27,1000) | toate 12 + seq, reducere pentru k | 4 | 5 random + zeros + max | static, B row |
+| dimensions_large | (10000,20,10000), (50,10000,80) | i, collapse ij + seq | 4 | 1 random | static, B row |
+| synchronization | (13,71,29) | parallel k, collapse jk, collapse ijk, nested ijk, fiecare cu atomic/reduction/critical + seq | 8 | 1 random | static, dynamic:8, guided:8 |
+| threads | (73,127,89) | toate 12 + seq | consecutiv 1–2×CPU logice, minimum 8 | 5 random | static, B row |
+| scaling | (240,360,280) | i, collapse ij + seq | aceeași plajă consecutivă | 5 random | static, B row |
+| schedules | (73,127,89) | toate 12 + seq | 4 | 5 random + zeros + max | cele 7 schedule-uri |
+| schedules_large | (240,360,280) | i, collapse ij + seq | 4 | 5 random + zeros + max | cele 7 schedule-uri |
+| layout | (73,127,89) | toate 12 + seq | 4 | 5 random | B row/transposed |
+| layout_large | (800,1200,900) | i, collapse ij + seq | 4 | 1 random | B row/transposed |
+| allocation | (7,13,11) | cele 6 variante nested/hybrid + seq | total 8 | 5 random | 3 repartizări × static/mixed per nivel |
+
+Variantele cu k paralel folosesc reducere OpenMP în campaniile generale. Doar `synchronization` compară cele trei metode de sincronizare. Bugetul 8 permite câte două fire pe fiecare nivel din nested ijk. Profilul `smoke` include și aceste metode pe matrici mici; `full` folosește cele 12 variante generale pe formele cerute.
+
+Cazurile mari folosesc numai variantele cu celule independente și referința secvențială. Astfel evităm echipe per celulă și copiile private ale întregii matrice C. La (10000,20,10000), C și referința ocupă împreună aproximativ 1,6 GB. Aceste cazuri sunt planificate, dar nu au fost încă măsurate. Raportul existent descrie colectarea anterioară.
 
 La fiecare configurație sunt cinci repetări ale aceleiași perechi de matrici, distincte de cele cinci seed-uri. Seed-urile sunt fixe pentru reproducere, dar diferite între seriile aleatoare. Configurațiile sunt amestecate într-o ordine pseudoaleatoare reproductibilă (seed 2026); experimentele nu rulează simultan, iar cele două calculatoare sunt parcurse consecutiv. Matricile de aceeași formă/distribuție/seed sunt identice între variante, bugete și schedule-uri.
 
-Matricile mari evidențiază costul memoriei și oportunitatea accelerării. Cele mici permit parcurgerea bugetelor și a tuturor variantelor fără ca variantele cu echipe interioare să blocheze întregul studiu. La 300³ se repetă explorarea bugetelor pentru variantele eficiente; astfel concluzia despre scalare nu se bazează doar pe produse minuscule. Limita superioară 1000 pentru dimensiunile pătrate și limitele de execuție păstrează studiul finit.
+Matricile mici permit explorarea bugetelor și a variantelor cu echipe interioare. Campaniile mari folosesc i și collapse(ij), iar limitele de execuție păstrează studiul finit.
 
 ## Protocol și timeout-uri
 

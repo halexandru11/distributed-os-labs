@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -20,7 +21,7 @@ class PlanTests(unittest.TestCase):
         args = self.args()
         plan = b.build_plan(args, 4)
         self.assertEqual(len(plan), len({config.id for config in plan}))
-        self.assertEqual(set(b.VARIANTS), {config.variant for config in plan})
+        self.assertEqual(set(b.VARIANTS + b.SYNC_VARIANTS), {config.variant for config in plan})
         self.assertEqual(set(range(1, 9)), {config.budget for config in plan if config.campaign == "threads"})
         dimensions = [config for config in plan if config.campaign == "dimensions"]
         self.assertEqual(set(b.SHAPES), {(c.n, c.m, c.r) for c in dimensions})
@@ -34,6 +35,31 @@ class PlanTests(unittest.TestCase):
                     product *= config.threads[loop]
                 self.assertEqual(product, 8)
 
+    def test_synchronization_is_limited_to_four_arrangements(self):
+        plan = b.build_plan(self.args(), 4)
+        comparison = [c for c in plan if c.campaign == "synchronization" and c.variant != "seq"]
+        self.assertEqual(set(b.SYNC_VARIANTS), {c.variant for c in comparison})
+        for config in plan:
+            if config.campaign != "synchronization":
+                self.assertFalse(config.variant.endswith(("_atomic", "_critical")))
+        for arrangement in b.COMPARISON_ARRANGEMENTS:
+            settings = [{b.replace(c, variant=arrangement) for c in comparison
+                         if c.variant == f"{arrangement}_{method}"}
+                        for method in ("atomic", "reduction", "critical")]
+            self.assertEqual(settings[0], settings[1])
+            self.assertEqual(settings[1], settings[2])
+
+    def test_large_and_uneven_shapes(self):
+        plan = b.build_plan(self.args(), 4)
+        large = [c for c in plan if c.campaign == "dimensions_large"]
+        self.assertEqual({(10000, 20, 10000), (50, 10000, 80)},
+                         {(c.n, c.m, c.r) for c in large})
+        self.assertEqual({"seq", "parallel_i", "collapse_ij"}, {c.variant for c in large})
+        self.assertEqual(2, sum(n == m == r for n, m, r in b.SHAPES))
+        for config in plan:
+            baseline = b.replace(config, variant="seq", budget=1, schedule="static", threads=(), overrides=())
+            self.assertIn(baseline, plan)
+
     def test_full_profile_is_cartesian_and_has_measured_baselines(self):
         args = self.args("--profile", "full", "--max-threads", "2", "--series", "1",
                          "--shapes", "2x3x4", "--schedules", "static", "guided:2", "--layouts", "row")
@@ -46,7 +72,8 @@ class PlanTests(unittest.TestCase):
     def test_timeout_is_distinct_from_a_timing(self):
         args = self.args("--timeout", "0.000001", "--large-timeout", "0.000001")
         config = b.Config("test", 1000, 1000, 1000, "parallel_k")
-        records = b.run_configuration(config, args, dict(b.os.environ, OMP_WAIT_POLICY="PASSIVE"))
+        with patch.object(b.subprocess, "run", side_effect=b.subprocess.TimeoutExpired("matmul", 0.000001)):
+            records = b.run_configuration(config, args, dict(b.os.environ, OMP_WAIT_POLICY="PASSIVE"))
         self.assertEqual(records[-1]["status"], "TIMEOUT")
         self.assertNotIn("seconds", records[-1])
 

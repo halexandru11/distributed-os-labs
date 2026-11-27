@@ -42,6 +42,21 @@ class MatrixTests(unittest.TestCase):
                                               "--schedule", schedule, "--dataset", dataset):
                                 self.assert_oracle(record)
 
+    def test_only_four_arrangements_offer_atomic_and_critical(self):
+        arrangements = {"parallel_k", "collapse_jk", "collapse_ijk", "nested_ijk"}
+        for method in ("atomic", "critical"):
+            self.assertEqual({f"{name}_{method}" for name in arrangements},
+                             {name for name in VARIANTS if name.endswith("_" + method)})
+        for name in arrangements | {"nested_jk", "nested_ik", "hybrid_ij_k", "hybrid_i_jk"}:
+            self.assertIn(name + "_reduction", VARIANTS)
+
+    def test_reductions_with_serialized_teams(self):
+        for variant in VARIANTS:
+            if variant.endswith("_reduction"):
+                for record in run("--variant", variant, "--dataset", "random_full",
+                                  env={"OMP_THREAD_LIMIT": "1"}):
+                    self.assert_oracle(record)
+
     def test_one_element_and_more_threads_than_work(self):
         for variant in VARIANTS:
             for record in run("--variant", variant, "--n", "1", "--m", "1", "--r", "1"):

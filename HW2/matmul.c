@@ -53,6 +53,42 @@ static void schedule_at(const Problem *p, int loop) {
   omp_set_schedule(p->schedules[loop], p->chunks[loop]);
 }
 
+static void parallel_dot_atomic(const Problem *p, int i, int j) {
+  scalar *cell = p->c + (size_t)i * p->r + j;
+#pragma omp parallel for num_threads(p->threads[2])                            \
+    schedule(runtime) default(none) shared(p, i, j, cell)
+  for (int k = 0; k < p->m; ++k) {
+    scalar term = p->a[(size_t)i * p->m + k] * b_at(p, k, j);
+#pragma omp atomic update
+    *cell += term;
+  }
+}
+
+static void parallel_dot_critical(const Problem *p, int i, int j) {
+  scalar *cell = p->c + (size_t)i * p->r + j;
+#pragma omp parallel for num_threads(p->threads[2])                            \
+    schedule(runtime) default(none) shared(p, i, j, cell)
+  for (int k = 0; k < p->m; ++k) {
+    scalar term = p->a[(size_t)i * p->m + k] * b_at(p, k, j);
+#pragma omp critical(matmul_accumulate)
+    {
+      *cell += term;
+    }
+  }
+}
+
+/* OpenMP creates and combines a private copy of the output row per thread. */
+static void reduce_collapsed_row(const Problem *p, int i) {
+  size_t count = (size_t)p->r;
+  scalar *row = p->c + (size_t)i * p->r;
+#pragma omp parallel for collapse(2) num_threads(p->threads[1])                \
+    schedule(runtime) default(none) shared(p, i, count)                       \
+    reduction(+ : row[:count])
+  for (int64_t j = 0; j < p->r; ++j)
+    for (int64_t k = 0; k < p->m; ++k)
+      row[j] += p->a[(size_t)i * p->m + k] * b_at(p, k, j);
+}
+
 static void sequential(const Problem *p) {
   for (int i = 0; i < p->n; ++i)
     for (int j = 0; j < p->r; ++j)
@@ -78,55 +114,6 @@ static void parallel_j(const Problem *p) {
   }
 }
 
-static void parallel_dot_atomic(const Problem *p, int i, int j) {
-  scalar *cell = p->c + (size_t)i * p->r + j;
-#pragma omp parallel for num_threads(p->threads[2])                            \
-    schedule(runtime) default(none) shared(p, i, j, cell)
-  for (int k = 0; k < p->m; ++k) {
-    scalar term = p->a[(size_t)i * p->m + k] * b_at(p, k, j);
-#pragma omp atomic update
-    *cell += term;
-  }
-}
-
-/* Each thread accumulates into a private row or matrix on the heap. */
-static scalar *allocate_partial_sum(size_t count) {
-  scalar *partial = calloc(count, sizeof(*partial));
-  if (!partial)
-    fail("reduction buffer allocation failed");
-  return partial;
-}
-
-/* The accumulation loop's barrier makes every partial sum visible here. */
-static void reduce_partial_sums(scalar *output, size_t count,
-                                scalar *const partials[]) {
-  int team_size = omp_get_num_threads();
-#pragma omp for schedule(static)
-  for (size_t cell = 0; cell < count; ++cell) {
-    scalar sum = 0;
-    for (int thread = 0; thread < team_size; ++thread)
-      sum += partials[thread][cell];
-    output[cell] = sum;
-  }
-}
-
-static void reduce_collapsed_row(const Problem *p, int i) {
-  scalar *partials[p->threads[1]];
-  scalar *row = p->c + (size_t)i * p->r;
-#pragma omp parallel num_threads(p->threads[1]) default(none)                  \
-    shared(p, i, partials, row)
-  {
-    scalar *partial = allocate_partial_sum(p->r);
-    partials[omp_get_thread_num()] = partial;
-#pragma omp for collapse(2) schedule(runtime)
-    for (int64_t j = 0; j < p->r; ++j)
-      for (int64_t k = 0; k < p->m; ++k)
-        partial[j] += p->a[(size_t)i * p->m + k] * b_at(p, k, j);
-    reduce_partial_sums(row, p->r, partials);
-    free(partial);
-  }
-}
-
 static void parallel_k_reduction(const Problem *p) {
   schedule_at(p, 2);
   for (int i = 0; i < p->n; ++i)
@@ -145,6 +132,13 @@ static void parallel_k_atomic(const Problem *p) {
   for (int i = 0; i < p->n; ++i)
     for (int j = 0; j < p->r; ++j)
       parallel_dot_atomic(p, i, j);
+}
+
+static void parallel_k_critical(const Problem *p) {
+  schedule_at(p, 2);
+  for (int i = 0; i < p->n; ++i)
+    for (int j = 0; j < p->r; ++j)
+      parallel_dot_critical(p, i, j);
 }
 
 static void collapse_ij(const Problem *p) {
@@ -171,6 +165,23 @@ static void collapse_jk_atomic(const Problem *p) {
   }
 }
 
+static void collapse_jk_critical(const Problem *p) {
+  schedule_at(p, 1);
+  for (int i = 0; i < p->n; ++i) {
+#pragma omp parallel for collapse(2) num_threads(p->threads[1])                \
+    schedule(runtime) default(none) shared(p, i)
+    for (int64_t j = 0; j < p->r; ++j)
+      for (int64_t k = 0; k < p->m; ++k) {
+        scalar term = p->a[(size_t)i * p->m + k] * b_at(p, k, j);
+/* Several collapsed iterations contribute to the same cell. */
+#pragma omp critical(matmul_accumulate)
+        {
+          p->c[(size_t)i * p->r + j] += term;
+        }
+      }
+  }
+}
+
 static void collapse_jk_reduction(const Problem *p) {
   schedule_at(p, 1);
   for (int i = 0; i < p->n; ++i)
@@ -190,24 +201,33 @@ static void collapse_ijk_atomic(const Problem *p) {
       }
 }
 
+static void collapse_ijk_critical(const Problem *p) {
+  schedule_at(p, 0);
+#pragma omp parallel for collapse(3) num_threads(p->threads[0])                \
+    schedule(runtime) default(none) shared(p)
+  for (int64_t i = 0; i < p->n; ++i)
+    for (int64_t j = 0; j < p->r; ++j)
+      for (int64_t k = 0; k < p->m; ++k) {
+        scalar term = p->a[(size_t)i * p->m + k] * b_at(p, k, j);
+#pragma omp critical(matmul_accumulate)
+        {
+          p->c[(size_t)i * p->r + j] += term;
+        }
+      }
+}
+
 static void collapse_ijk_reduction(const Problem *p) {
   schedule_at(p, 0);
   size_t count = (size_t)p->n * p->r;
-  scalar *partials[p->threads[0]];
-#pragma omp parallel num_threads(p->threads[0]) default(none)                  \
-    shared(p, count, partials)
-  {
-    scalar *partial = allocate_partial_sum(count);
-    partials[omp_get_thread_num()] = partial;
-#pragma omp for collapse(3) schedule(runtime)
-    for (int64_t i = 0; i < p->n; ++i)
-      for (int64_t j = 0; j < p->r; ++j)
-        for (int64_t k = 0; k < p->m; ++k)
-          partial[(size_t)i * p->r + j] +=
-              p->a[(size_t)i * p->m + k] * b_at(p, k, j);
-    reduce_partial_sums(p->c, count, partials);
-    free(partial);
-  }
+  scalar *output = p->c;
+#pragma omp parallel for collapse(3) num_threads(p->threads[0])                \
+    schedule(runtime) default(none) shared(p, count)                          \
+    reduction(+ : output[:count])
+  for (int64_t i = 0; i < p->n; ++i)
+    for (int64_t j = 0; j < p->r; ++j)
+      for (int64_t k = 0; k < p->m; ++k)
+        output[(size_t)i * p->r + j] +=
+            p->a[(size_t)i * p->m + k] * b_at(p, k, j);
 }
 
 static void nested_ij(const Problem *p) {
@@ -240,18 +260,6 @@ static void nested_jk_reduction(const Problem *p) {
   }
 }
 
-static void nested_jk_atomic(const Problem *p) {
-  schedule_at(p, 1);
-  for (int i = 0; i < p->n; ++i) {
-#pragma omp parallel for num_threads(p->threads[1])                            \
-    schedule(runtime) default(none) shared(p, i)
-    for (int j = 0; j < p->r; ++j) {
-      schedule_at(p, 2);
-      parallel_dot_atomic(p, i, j);
-    }
-  }
-}
-
 static void nested_ik_reduction(const Problem *p) {
   schedule_at(p, 0);
 #pragma omp parallel for num_threads(p->threads[0])                            \
@@ -266,17 +274,6 @@ static void nested_ik_reduction(const Problem *p) {
         sum += p->a[(size_t)i * p->m + k] * b_at(p, k, j);
       p->c[(size_t)i * p->r + j] = sum;
     }
-  }
-}
-
-static void nested_ik_atomic(const Problem *p) {
-  schedule_at(p, 0);
-#pragma omp parallel for num_threads(p->threads[0])                            \
-    schedule(runtime) default(none) shared(p)
-  for (int i = 0; i < p->n; ++i) {
-    schedule_at(p, 2);
-    for (int j = 0; j < p->r; ++j)
-      parallel_dot_atomic(p, i, j);
   }
 }
 
@@ -315,6 +312,21 @@ static void nested_ijk_atomic(const Problem *p) {
   }
 }
 
+static void nested_ijk_critical(const Problem *p) {
+  schedule_at(p, 0);
+#pragma omp parallel for num_threads(p->threads[0])                            \
+    schedule(runtime) default(none) shared(p)
+  for (int i = 0; i < p->n; ++i) {
+    schedule_at(p, 1);
+#pragma omp parallel for num_threads(p->threads[1])                            \
+    schedule(runtime) default(none) shared(p, i)
+    for (int j = 0; j < p->r; ++j) {
+      schedule_at(p, 2);
+      parallel_dot_critical(p, i, j);
+    }
+  }
+}
+
 static void hybrid_ij_k_reduction(const Problem *p) {
   schedule_at(p, 0);
 #pragma omp parallel for collapse(2) num_threads(p->threads[0])                \
@@ -331,33 +343,6 @@ static void hybrid_ij_k_reduction(const Problem *p) {
     }
 }
 
-static void hybrid_ij_k_atomic(const Problem *p) {
-  schedule_at(p, 0);
-#pragma omp parallel for collapse(2) num_threads(p->threads[0])                \
-    schedule(runtime) default(none) shared(p)
-  for (int64_t i = 0; i < p->n; ++i)
-    for (int64_t j = 0; j < p->r; ++j) {
-      schedule_at(p, 2);
-      parallel_dot_atomic(p, i, j);
-    }
-}
-
-static void hybrid_i_jk_atomic(const Problem *p) {
-  schedule_at(p, 0);
-#pragma omp parallel for num_threads(p->threads[0])                            \
-    schedule(runtime) default(none) shared(p)
-  for (int i = 0; i < p->n; ++i) {
-    schedule_at(p, 1);
-#pragma omp parallel for collapse(2) num_threads(p->threads[1])                \
-    schedule(runtime) default(none) shared(p, i)
-    for (int64_t j = 0; j < p->r; ++j)
-      for (int64_t k = 0; k < p->m; ++k) {
-        scalar term = p->a[(size_t)i * p->m + k] * b_at(p, k, j);
-#pragma omp atomic update
-        p->c[(size_t)i * p->r + j] += term;
-      }
-  }
-}
 
 static void hybrid_i_jk_reduction(const Problem *p) {
   schedule_at(p, 0);
@@ -390,22 +375,22 @@ static const Variant variants[] = {
     {"nested_ik", nested_ik_reduction, {0, 2, -1}},
     {"nested_ijk", nested_ijk_reduction, {0, 1, 2}},
     {"hybrid_ij_k", hybrid_ij_k_reduction, {0, 2, -1}},
-    {"hybrid_i_jk", hybrid_i_jk_atomic, {0, 1, -1}},
+    {"hybrid_i_jk", hybrid_i_jk_reduction, {0, 1, -1}},
     {"parallel_k_atomic", parallel_k_atomic, {2, -1, -1}},
+    {"parallel_k_critical", parallel_k_critical, {2, -1, -1}},
     {"parallel_k_reduction", parallel_k_reduction, {2, -1, -1}},
     {"collapse_jk_atomic", collapse_jk_atomic, {1, -1, -1}},
+    {"collapse_jk_critical", collapse_jk_critical, {1, -1, -1}},
     {"collapse_jk_reduction", collapse_jk_reduction, {1, -1, -1}},
     {"collapse_ijk_atomic", collapse_ijk_atomic, {0, -1, -1}},
+    {"collapse_ijk_critical", collapse_ijk_critical, {0, -1, -1}},
     {"collapse_ijk_reduction", collapse_ijk_reduction, {0, -1, -1}},
-    {"nested_jk_atomic", nested_jk_atomic, {1, 2, -1}},
     {"nested_jk_reduction", nested_jk_reduction, {1, 2, -1}},
-    {"nested_ik_atomic", nested_ik_atomic, {0, 2, -1}},
     {"nested_ik_reduction", nested_ik_reduction, {0, 2, -1}},
     {"nested_ijk_atomic", nested_ijk_atomic, {0, 1, 2}},
+    {"nested_ijk_critical", nested_ijk_critical, {0, 1, 2}},
     {"nested_ijk_reduction", nested_ijk_reduction, {0, 1, 2}},
-    {"hybrid_ij_k_atomic", hybrid_ij_k_atomic, {0, 2, -1}},
     {"hybrid_ij_k_reduction", hybrid_ij_k_reduction, {0, 2, -1}},
-    {"hybrid_i_jk_atomic", hybrid_i_jk_atomic, {0, 1, -1}},
     {"hybrid_i_jk_reduction", hybrid_i_jk_reduction, {0, 1, -1}},
 };
 #define VARIANTS ((int)(sizeof(variants) / sizeof(variants[0])))
@@ -787,8 +772,6 @@ static void compute_reference(const Problem *p, Benchmark *benchmark) {
       for (int k = 0; k < p->m; ++k)
         sum += p->a[(size_t)i * p->m + k] * logical_b[(size_t)k * p->r + j];
       reference[(size_t)i * p->r + j] = sum;
-      now im back to having access to HW2.u can update usage.md and html or
-          whatever u need
     }
   benchmark->reference_seconds = omp_get_wtime() - start;
 }

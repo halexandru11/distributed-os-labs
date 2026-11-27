@@ -16,7 +16,9 @@ import matplotlib.pyplot as plt
 from matplotlib.colors import LogNorm
 import numpy as np
 
-from benchmark import ROOT, VARIANTS, SCHEDULES
+from benchmark import ROOT, VARIANTS, SCHEDULES, SYNC_VARIANTS, LOOPS
+
+VARIANTS = tuple(dict.fromkeys(VARIANTS + SYNC_VARIANTS + tuple(LOOPS)))
 
 GROUP = ("machine", "campaign", "n", "m", "r", "variant", "layout", "dataset", "gp",
          "threads_i", "threads_j", "threads_k", "schedule_i", "chunk_i",
@@ -212,6 +214,14 @@ def match_panel_scales(figure):
 
 
 def charts(summary, metadata, figures):
+    variants_present = {row["variant"] for row in summary}
+    chart_variants = tuple(variant for variant in VARIANTS if variant in variants_present)
+
+    def campaign_shape_label(machine, campaign):
+        shapes = sorted({(row["n"], row["m"], row["r"]) for row in summary
+                         if row["machine"] == machine and row["campaign"] == campaign})
+        return ", ".join("×".join(map(str, shape)) for shape in shapes)
+
     figures.mkdir(parents=True, exist_ok=True)
     plt.rcParams.update({"font.size": 9, "axes.grid": True, "grid.alpha": .2})
     machines = sorted(metadata)
@@ -223,22 +233,23 @@ def charts(summary, metadata, figures):
         generated.append(name)
 
     # Every dimension/variant is visible; gray means incomplete or timed out.
-    from benchmark import SHAPES
+    SHAPES = sorted({(row["n"], row["m"], row["r"]) for row in summary
+                     if row["campaign"] == "dimensions"})
     campaigns = {row["campaign"] for row in summary}
     if "dimensions" in campaigns:
         figure, axes = plt.subplots(len(machines), 1, figsize=(12, 5*len(machines)), squeeze=False)
         for axis, machine in zip(axes.flat, machines):
-            data = np.full((len(VARIANTS), len(SHAPES)), np.nan)
+            data = np.full((len(chart_variants), len(SHAPES)), np.nan)
             for row in select(summary, machine=machine, campaign="dimensions", dataset="random", status="OK"):
                 shape = (row["n"], row["m"], row["r"])
-                data[VARIANTS.index(row["variant"]), SHAPES.index(shape)] = row["mean_seconds"] * 1000
+                data[chart_variants.index(row["variant"]), SHAPES.index(shape)] = row["mean_seconds"] * 1000
             if not np.isfinite(data).any():
                 continue
             color_map = plt.get_cmap("viridis").copy()
             color_map.set_bad("#dedede")
             picture = axis.imshow(data, aspect="auto", norm=LogNorm(vmin=np.nanmin(data), vmax=np.nanmax(data)), cmap=color_map)
             axis.set_xticks(range(len(SHAPES)), [f"{n}×{m}×{r}" for n,m,r in SHAPES], rotation=20, ha="right")
-            axis.set_yticks(range(len(VARIANTS)), VARIANTS)
+            axis.set_yticks(range(len(chart_variants)), chart_variants)
             axis.set_title(f"{machine}: mean kernel time, dimensions study (gray = timeout/incomplete)")
             axis.grid(False)
             figure.colorbar(picture, ax=axis, label="milliseconds (logarithmic color scale)")
@@ -248,7 +259,7 @@ def charts(summary, metadata, figures):
     if "threads" in campaigns:
         figure, axes = plt.subplots(1, len(machines), figsize=(8*len(machines), 5), squeeze=False)
         for axis, machine in zip(axes.flat, machines):
-            for variant in VARIANTS[1:]:
+            for variant in chart_variants[1:]:
                 rows = sorted(select(summary, machine=machine, campaign="threads", variant=variant, status="OK"), key=lambda row: row["gp"])
                 if rows:
                     axis.plot([row["gp"] for row in rows], [row["mean_seconds"]*1000 for row in rows], marker=".", label=variant)
@@ -272,7 +283,7 @@ def charts(summary, metadata, figures):
             axis.axhline(1, color="gray", linestyle="--", label="sequential baseline")
             axis.axvline(len(metadata[machine]["affinity_cpus"]), color="black", linestyle=":", label="logical CPUs")
             axis.set(xlabel="Total requested thread budget GP", ylabel="Speedup = mean Tseq / mean Tpar",
-                     title=f"{machine}: 300×300×300")
+                     title=f"{machine}: {campaign_shape_label(machine, 'scaling')}")
             axis.legend()
         figure.tight_layout()
         finish(figure, "speedup")
@@ -280,19 +291,19 @@ def charts(summary, metadata, figures):
     if "schedules" in campaigns:
         figure, axes = plt.subplots(len(machines), 1, figsize=(11, 5*len(machines)), squeeze=False)
         for axis, machine in zip(axes.flat, machines):
-            data = np.full((len(VARIANTS)-1, len(SCHEDULES)), np.nan)
+            data = np.full((len(chart_variants)-1, len(SCHEDULES)), np.nan)
             for row in select(summary, machine=machine, campaign="schedules", dataset="random", status="OK"):
                 if row["variant"] == "seq":
                     continue
                 kind, chunk = row["schedule_i"], row["chunk_i"]
                 label = kind + (":"+str(chunk) if chunk else "")
-                data[VARIANTS.index(row["variant"])-1, SCHEDULES.index(label)] = row["mean_seconds"]*1000
+                data[chart_variants.index(row["variant"])-1, SCHEDULES.index(label)] = row["mean_seconds"]*1000
             if np.isfinite(data).any():
                 picture = axis.imshow(data, aspect="auto", norm=LogNorm(vmin=np.nanmin(data), vmax=np.nanmax(data)))
                 figure.colorbar(picture, ax=axis, label="milliseconds (logarithmic color scale)")
             axis.set_xticks(range(len(SCHEDULES)), SCHEDULES)
-            axis.set_yticks(range(len(VARIANTS)-1), VARIANTS[1:])
-            axis.set_title(f"{machine}: schedule/chunk, 10×10×10, GP=4")
+            axis.set_yticks(range(len(chart_variants)-1), chart_variants[1:])
+            axis.set_title(f"{machine}: schedule/chunk, {campaign_shape_label(machine, 'schedules')}")
             axis.grid(False)
         figure.tight_layout()
         finish(figure, "schedules")
@@ -308,7 +319,7 @@ def charts(summary, metadata, figures):
                     values.append(rows[0]["mean_seconds"] if rows else math.nan)
                 axis.bar(np.arange(3)+offset, values, width=.36, label=layout)
             axis.set_xticks(range(3), variants)
-            axis.set(ylabel="Mean seconds", title=f"{machine}: B layout, 1000×1000×1000")
+            axis.set(ylabel="Mean seconds", title=f"{machine}: B layout, {campaign_shape_label(machine, 'layout_large')}")
             axis.legend()
         figure.tight_layout()
         finish(figure, "layout")
@@ -318,12 +329,12 @@ def charts(summary, metadata, figures):
         for axis, machine in zip(axes.flat, machines):
             for offset, dataset in ((-.24, "random"), (0, "zeros"), (.24, "max")):
                 values = []
-                for variant in VARIANTS:
+                for variant in chart_variants:
                     rows = select(summary, machine=machine, campaign="dimensions", n=100, m=100, r=100,
                                   variant=variant, dataset=dataset, status="OK")
                     values.append(rows[0]["mean_seconds"]*1000 if rows else math.nan)
-                axis.bar(np.arange(len(VARIANTS))+offset, values, width=.24, label=dataset)
-            axis.set_xticks(range(len(VARIANTS)), VARIANTS, rotation=60, ha="right")
+                axis.bar(np.arange(len(chart_variants))+offset, values, width=.24, label=dataset)
+            axis.set_xticks(range(len(chart_variants)), chart_variants, rotation=60, ha="right")
             axis.set(yscale="log", ylabel="Mean milliseconds (log scale)", title=f"{machine}: input values, 100×100×100")
             axis.legend()
         figure.tight_layout()
@@ -353,6 +364,7 @@ def charts(summary, metadata, figures):
     return generated
 
 
+
 def markdown_table(headers, rows):
     return "\n".join(["| " + " | ".join(headers) + " |", "| " + " | ".join("---" for _ in headers) + " |"] +
                      ["| " + " | ".join(map(str, row)) + " |" for row in rows])
@@ -360,7 +372,8 @@ def markdown_table(headers, rows):
 
 def dimension_details(summary, metadata):
     """List every heatmap cell, including unavailable results, in a closed table."""
-    from benchmark import SHAPES
+    SHAPES = sorted({(row["n"], row["m"], row["r"]) for row in summary
+                     if row["campaign"] == "dimensions"})
 
     details = []
     for machine in sorted(metadata):
@@ -437,7 +450,8 @@ def thread_details(summary):
 
 
 def report(folder, figures, raw, metadata, summary, failures, generated):
-    if {info["settings"]["profile"] for info in metadata.values()} != {"study"}:
+    if ({info["settings"]["profile"] for info in metadata.values()} != {"study"}
+            or any(row["campaign"] in ("synchronization", "dimensions_large") for row in summary)):
         generic_report(folder, figures, raw, metadata, summary, failures, generated)
         return
     from benchmark import SHAPES

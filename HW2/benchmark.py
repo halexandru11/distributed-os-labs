@@ -25,16 +25,30 @@ import time
 from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parent
-VARIANTS = ("seq", "parallel_i", "parallel_j", "parallel_k", "collapse_ij",
-            "collapse_jk", "collapse_ijk", "nested_ij", "nested_jk", "nested_ik",
-            "nested_ijk", "hybrid_ij_k", "hybrid_i_jk")
+# Use reduction whenever the arrangement distributes k contributions.
+VARIANTS = ("seq", "parallel_i", "parallel_j", "parallel_k_reduction", "collapse_ij",
+            "collapse_jk_reduction", "collapse_ijk_reduction", "nested_ij", "nested_jk_reduction",
+            "nested_ik_reduction", "nested_ijk_reduction", "hybrid_ij_k_reduction", "hybrid_i_jk_reduction")
+COMPARISON_ARRANGEMENTS = ("parallel_k", "collapse_jk", "collapse_ijk", "nested_ijk")
+SYNC_VARIANTS = tuple(f"{arrangement}_{method}" for arrangement in COMPARISON_ARRANGEMENTS
+                      for method in ("atomic", "reduction", "critical"))
 LOOPS = {"seq": (), "parallel_i": (0,), "parallel_j": (1,), "parallel_k": (2,),
          "collapse_ij": (0,), "collapse_jk": (1,), "collapse_ijk": (0,),
          "nested_ij": (0, 1), "nested_jk": (1, 2), "nested_ik": (0, 2),
          "nested_ijk": (0, 1, 2), "hybrid_ij_k": (0, 2), "hybrid_i_jk": (0, 1)}
-SHAPES = ((10, 10, 10), (100, 100, 100), (1000, 1000, 1000),
-          (1000, 10, 10), (1000, 10, 1000), (10, 1000, 10),
-          (10, 1000, 1000), (10, 10, 1000))
+for arrangement, loops in list(LOOPS.items()):
+    if arrangement not in ("seq", "parallel_i", "parallel_j", "collapse_ij", "nested_ij"):
+        for method in ("atomic", "reduction", "critical"):
+            if method == "reduction" or arrangement in COMPARISON_ARRANGEMENTS:
+                LOOPS[f"{arrangement}_{method}"] = loops
+SHAPES = ((10, 10, 10), (100, 100, 100), (37, 83, 59),
+          (1000, 13, 29), (1000, 23, 800), (17, 1000, 31),
+          (19, 1000, 700), (11, 27, 1000))
+LARGE_SHAPES = ((10000, 20, 10000), (50, 10000, 80))
+THREAD_SHAPE = (73, 127, 89)
+SCALING_SHAPE = (240, 360, 280)
+LAYOUT_SHAPE = (800, 1200, 900)
+
 SCHEDULES = ("static", "static:1", "static:8", "dynamic:1", "dynamic:8", "guided:1", "guided:8")
 CSV_FIELDS = ("config_id", "campaign", "machine", "status", "variant", "n", "m", "r",
               "layout", "dataset", "seed", "repeat", "gp", "threads_i", "threads_j", "threads_k",
@@ -101,7 +115,7 @@ def build_plan(args, logical_cpus):
             plan.append(Config(campaign, *shape, variant, budget, schedule, layout, dataset, seed))
 
     if args.profile == "smoke":
-        add("smoke", [(3, 7, 5), (10, 10, 10)], VARIANTS, [4],
+        add("smoke", [(3, 7, 5), (10, 10, 10)], tuple(dict.fromkeys(VARIANTS + SYNC_VARIANTS)), [4],
             ("static", "dynamic:2", "guided:2"), ("row", "transposed"), [("random", 1001)])
     elif args.profile == "full":
         shapes = [tuple(map(int, shape.split("x"))) for shape in args.shapes]
@@ -110,15 +124,19 @@ def build_plan(args, logical_cpus):
         add("full", shapes, VARIANTS[1:], range(1, maximum+1), args.schedules, args.layouts)
     else:
         add("dimensions", SHAPES, VARIANTS[1:], [gp])
-        add("threads", [(100, 100, 100)], VARIANTS[1:], range(1, maximum+1),
+        add("dimensions_large", LARGE_SHAPES, ["parallel_i", "collapse_ij"], [gp],
+            inputs=[("random", 1001)])
+        add("synchronization", [(13, 71, 29)], SYNC_VARIANTS, [8],
+            ("static", "dynamic:8", "guided:8"), inputs=[("random", 1001)])
+        add("threads", [THREAD_SHAPE], VARIANTS[1:], range(1, maximum+1),
             inputs=[("random", 1001+i) for i in range(args.series)])
-        add("scaling", [(300, 300, 300)], ["parallel_i", "collapse_ij"], range(1, maximum+1),
+        add("scaling", [SCALING_SHAPE], ["parallel_i", "collapse_ij"], range(1, maximum+1),
             inputs=[("random", 1001+i) for i in range(args.series)])
-        add("schedules", [(100, 100, 100)], VARIANTS[1:], [gp], SCHEDULES)
-        add("schedules_large", [(300, 300, 300)], ["parallel_i", "collapse_ij"], [gp], SCHEDULES)
-        add("layout", [(100, 100, 100)], VARIANTS[1:], [gp], layouts=("row", "transposed"),
+        add("schedules", [THREAD_SHAPE], VARIANTS[1:], [gp], SCHEDULES)
+        add("schedules_large", [SCALING_SHAPE], ["parallel_i", "collapse_ij"], [gp], SCHEDULES)
+        add("layout", [THREAD_SHAPE], VARIANTS[1:], [gp], layouts=("row", "transposed"),
             inputs=[("random", 1001+i) for i in range(args.series)])
-        add("layout_large", [(1000, 1000, 1000)], ["parallel_i", "collapse_ij"], [gp],
+        add("layout_large", [LAYOUT_SHAPE], ["parallel_i", "collapse_ij"], [gp],
             layouts=("row", "transposed"), inputs=[("random", 1001)])
         # Hold the total GP at 8 while moving parallelism among nested levels.
         for variant in VARIANTS[7:]:
@@ -131,7 +149,7 @@ def build_plan(args, logical_cpus):
                 for loop, size in zip(loops, split):
                     threads[loop] = size
                 overrides = (("i", "dynamic:1"), ("j", "guided:2"), ("k", "static:2")) if mixed else ()
-                plan.append(Config("allocation", 10, 10, 10, variant, budget=8,
+                plan.append(Config("allocation", 7, 13, 11, variant, budget=8,
                                    dataset=dataset, seed=seed, threads=tuple(threads), overrides=overrides))
     # Every campaign/shape/input/layout has its own measured sequential baseline.
     baselines = {replace(config, variant="seq", budget=1, schedule="static", threads=(), overrides=())
@@ -323,8 +341,7 @@ def parser():
     result.add_argument("--timeout", type=float, default=600.0, help="whole-invocation wall limit in seconds; 0 disables it (default: 600)")
     result.add_argument("--large-timeout", type=float, default=600.0, help="wall limit in seconds for large sequential/outer-loop cases; 0 disables it (default: 600)")
     result.add_argument("--max-threads", type=int, help="default: max(8, 2*available logical CPUs)")
-    result.add_argument("--shapes", nargs="+", default=["10x10x10", "100x100x100", "1000x1000x1000",
-                                                       "1000x10x10", "10x1000x10", "10x1000x1000"])
+    result.add_argument("--shapes", nargs="+", default=["x".join(map(str, shape)) for shape in SHAPES])
     result.add_argument("--schedules", nargs="+", default=list(SCHEDULES))
     result.add_argument("--layouts", nargs="+", choices=("row", "transposed"), default=["row", "transposed"])
     result.add_argument("--campaigns", nargs="+", help="collect selected campaigns only, into a new output directory")

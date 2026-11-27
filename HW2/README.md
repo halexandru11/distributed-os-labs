@@ -8,7 +8,7 @@ Rezolvarea [temei 2](https://edu.info.uaic.ro/sisteme-de-operare-distribuite/SOD
 
 ## Compilare și rulare
 
-Necesită GCC cu OpenMP. Scripturile folosesc Python 3.10+, iar graficele necesită Matplotlib și NumPy.
+Necesită GCC cu suport OpenMP 4.5 pentru reduceri pe secțiuni de tablou. Scripturile folosesc Python 3.10+, iar graficele necesită Matplotlib și NumPy.
 
 ```bash
 cd HW2
@@ -42,9 +42,13 @@ Programul generează A[n,m] și B[m,r], apoi verifică fiecare element din C[n,r
 | `nested_ik` | i, apoi echipe k, cu j secvențial | Ti × Tk | reducere pe k |
 | `nested_ijk` | i, apoi j, apoi k | Ti × Tj × Tk | reducere pe k |
 | `hybrid_ij_k` (bonus) | `collapse(ij)`, apoi echipe k | Ti × Tk | reducere pe k |
-| `hybrid_i_jk` (bonus) | i, apoi echipe `collapse(jk)` | Ti × Tj | `atomic update` |
+| `hybrid_i_jk` (bonus) | i, apoi echipe `collapse(jk)` | Ti × Tj | reducere OpenMP pe tablou |
 
-Un `collapse` folosește o singură echipă. Când k este paralel, mai multe fire contribuie la aceeași celulă, prin sume private combinate la reducere sau prin actualizări atomice. `--list` afișează și variantele cu sufixele `_atomic` și `_reduction`.
+Un `collapse` folosește o singură echipă. Când k este paralel, mai multe fire contribuie la aceeași celulă, prin sume private combinate la reducere sau prin actualizări atomice. `--list` afișează și variantele cu sufixele `_atomic` și `_reduction`. Doar `parallel_k`, `collapse_jk`, `collapse_ijk` și `nested_ijk` au variante `_atomic` și `_critical`, cu o secțiune `critical` pentru fiecare contribuție.
+
+Variantele `collapse_jk_reduction` și `hybrid_i_jk_reduction` folosesc `reduction(+ : row[:count])`, iar `collapse_ijk_reduction` folosește `reduction(+ : output[:count])`. OpenMP alocă sumele private și le combină, conform [regulilor pentru reduceri pe tablouri](https://openmp.org/spec-html/5.2/openmpsu49.html). Nu mai există buffere private gestionate manual. Reducerea pe întreaga matrice necesită o copie privată a rezultatului pentru fiecare fir; memoria și stiva disponibile limitează dimensiunile practice.
+
+Planul `study` folosește variantele cu reducere pentru toate aranjamentele care paralelizează k. Campania `synchronization` compară atomic, reduction și critical doar pentru cele patru aranjamente de mai sus, pe aceeași formă și cu aceiași parametri. Celelalte aranjamente care paralelizează k au doar implementarea cu reducere. Aliasurile CLI fără sufix au comportamentul din tabel; `hybrid_i_jk` folosește acum reducere pe tablou.
 
 ## Fire și scheduling
 
