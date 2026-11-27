@@ -341,22 +341,43 @@ def charts(summary, metadata, figures):
         finish(figure, "inputs")
 
     if "allocation" in campaigns:
-        figure, axes = plt.subplots(len(machines), 1, figsize=(12, 6*len(machines)), squeeze=False)
-        for axis, machine in zip(axes.flat, machines):
-            rows = select(summary, machine=machine, campaign="allocation", dataset="random", status="OK")
-            labels = sorted({(row["variant"], row["threads_i"], row["threads_j"], row["threads_k"]) for row in rows if row["variant"] != "seq"})
-            for offset, mixed in ((-.18, False), (.18, True)):
-                values = []
-                for variant,i,j,k in labels:
-                    chosen = [row for row in rows if (row["variant"],row["threads_i"],row["threads_j"],row["threads_k"]) == (variant,i,j,k)
-                              and (row["schedule_i"] == "dynamic") == mixed]
-                    values.append(chosen[0]["mean_seconds"]*1000 if chosen else math.nan)
-                axis.bar(np.arange(len(labels))+offset, values, width=.36, label="mixed per-loop schedules" if mixed else "static on all loops")
-            axis.set_xticks(range(len(labels)), [f"{v}\n{i},{j},{k}" for v,i,j,k in labels], rotation=45, ha="right", fontsize=10)
-            axis.set(yscale="log", ylabel="Mean milliseconds (log scale)", title=f"{machine}: fixed GP=8, nested allocation")
-            axis.legend(fontsize=8)
-        figure.tight_layout()
-        finish(figure, "allocation")
+        # A separate figure per shape and policy family avoids an unreadable legend.
+        from benchmark import ALLOCATION_POLICIES
+        allocation_rows = select(summary, campaign="allocation", dataset="random")
+        forms = sorted({(r["n"], r["m"], r["r"]) for r in allocation_rows})
+        for form in forms:
+            rows = [r for r in allocation_rows if (r["n"], r["m"], r["r"]) == form and r["variant"] != "seq"]
+            def policies(row):
+                return tuple(row["schedule_"+q] + (":"+str(row["chunk_"+q]) if row["chunk_"+q] else "") for q in "ijk")
+            all_policies = sorted({policies(r) for r in rows})
+            uniform = sorted((p for p in all_policies if len(set(p)) == 1),
+                             key=lambda p: ("static", "dynamic", "guided").index(p[0].split(":")[0]))
+            mixed = sorted((p for p in all_policies if p not in uniform),
+                           key=lambda p: ALLOCATION_POLICIES.index(p) if p in ALLOCATION_POLICIES else len(ALLOCATION_POLICIES))
+            groups = (("uniform", uniform), ("mixed_a", mixed[:2]), ("mixed_b", mixed[2:]))
+            for group, settings in groups:
+                if not settings:
+                    continue
+                figure, axes = plt.subplots(len(machines), 1, figsize=(14, 6*len(machines)), squeeze=False)
+                for axis, machine in zip(axes.flat, machines):
+                    local = [r for r in rows if r["machine"] == machine]
+                    labels = sorted({(r["variant"], r["threads_i"], r["threads_j"], r["threads_k"]) for r in local})
+                    width = .8 / len(settings)
+                    for index, setting in enumerate(settings):
+                        values, errors = [], []
+                        for key in labels:
+                            matches = [r for r in local if (r["variant"],r["threads_i"],r["threads_j"],r["threads_k"]) == key
+                                       and policies(r) == setting and r["status"] == "OK"]
+                            values.append(matches[0]["mean_seconds"]*1000 if matches else math.nan)
+                            errors.append(matches[0]["stdev_seconds"]*1000 if matches else math.nan)
+                        axis.bar(np.arange(len(labels)) + (index-(len(settings)-1)/2)*width,
+                                 values, width=width, yerr=errors, capsize=2, label=" / ".join(setting))
+                    axis.set_xticks(range(len(labels)), [f"{v}\n{i},{j},{k}" for v,i,j,k in labels], rotation=45, ha="right", fontsize=8)
+                    axis.set(yscale="log", ylabel="Mean ms, error bars = repetition SD",
+                             title=f"{machine}: {form[0]}×{form[1]}×{form[2]}, GP=8, row B, random, {group}")
+                    axis.legend(fontsize=8)
+                figure.tight_layout()
+                finish(figure, "allocation_" + "x".join(map(str, form)) + "_" + group)
 
     if not generated:
         generic_chart(summary, metadata, figures)
@@ -451,7 +472,8 @@ def thread_details(summary):
 
 def report(folder, figures, raw, metadata, summary, failures, generated):
     if ({info["settings"]["profile"] for info in metadata.values()} != {"study"}
-            or any(row["campaign"] in ("synchronization", "dimensions_large") for row in summary)):
+            or any(row["campaign"] in ("synchronization", "dimensions_large") for row in summary)
+            or any(name.startswith("allocation_") for name in generated)):
         generic_report(folder, figures, raw, metadata, summary, failures, generated)
         return
     from benchmark import SHAPES

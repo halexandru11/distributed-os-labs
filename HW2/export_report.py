@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Export the Markdown report and its SVG charts to one offline HTML file.
 
-Requires markdown-it-py. Run: python3 export_report.py results/study/report.md
+Requires markdown-it-py and Matplotlib. Run: python3 export_report.py results/study/report.md
 """
 import argparse
 import csv
@@ -14,6 +14,9 @@ import xml.etree.ElementTree as ET
 
 from markdown_it import MarkdownIt
 
+from report_planning import (planned_chart, context, findings, allocation_panels,
+                             future_sections, measured_size_view)
+
 SVG = '{http://www.w3.org/2000/svg}'
 ET.register_namespace('', SVG[1:-1])
 ET.register_namespace('xlink', 'http://www.w3.org/1999/xlink')
@@ -21,15 +24,21 @@ ET.register_namespace('xlink', 'http://www.w3.org/1999/xlink')
 
 def mark_heatmap_minima(root, name, summary):
     """Use measured values, not raster colors, to choose column winners."""
-    from benchmark import SHAPES, SCHEDULES, VARIANTS
-
     campaign = 'dimensions' if name == 'dimensions' else 'schedules'
-    variants = VARIANTS if name == 'dimensions' else VARIANTS[1:]
-    columns = SHAPES if name == 'dimensions' else SCHEDULES
     machines = sorted({row['machine'] for row in summary})
     axes = [a for a in root.iter(SVG + 'g')
             if a.get('id', '').startswith('axes_')]
     for axis, machine in zip(axes, machines):
+        def tick_labels(direction):
+            return [''.join(n.text or '' for n in tick.iter() if n.tag is ET.Comment).strip()
+                    for tick in axis.iter(SVG + 'g')
+                    if tick.get('id', '').startswith(direction + 'tick_')]
+        variants = tick_labels('y')
+        columns = tick_labels('x')
+        if name == 'dimensions':
+            columns = [tuple(map(int, re.split('[×x]', label))) for label in columns]
+        if not variants or not columns:
+            continue
         image_group = next((g for g in axis if g.find(SVG + 'image') is not None), None)
         if image_group is None:
             continue
@@ -81,8 +90,8 @@ def mark_heatmap_minima(root, name, summary):
                 ET.SubElement(outline, SVG + 'title').text = f'{variant}: {value * 1000:.6g} ms, minimum în coloană'
 
 
-def interactive_svg(path, prefix, label, summary=()):
-    root = ET.fromstring(path.read_text(), parser=ET.XMLParser(
+def interactive_svg(path, prefix, label, summary=(), *, svg_text=None):
+    root = ET.fromstring(svg_text if svg_text is not None else path.read_text(), parser=ET.XMLParser(
         target=ET.TreeBuilder(insert_comments=True)))
     root.set('role', 'img')
     root.set('aria-label', label)
@@ -111,10 +120,13 @@ def interactive_svg(path, prefix, label, summary=()):
         elif data and data['kind'] == 'line':
             markers = [n for n in node.iter(SVG + 'use') if n.get('x') is not None and n.get('y') is not None]
             points = []
-            for marker, (x, y) in zip(markers, data['points']):
+            samples = [(index, x, y) for index, (x, y) in enumerate(data['points'])
+                       if math.isfinite(x) and math.isfinite(y)]
+            for marker, (index, x, y) in zip(markers, samples):
                 if math.isfinite(x) and math.isfinite(y):
                     points.append({'x': float(marker.get('x')), 'y': float(marker.get('y')),
-                                   'text': f"{key} · GP={x:g}\n{y:.8g} {data['unit']}"})
+                                   'text': data['point_labels'][index] if 'point_labels' in data
+                                   else f"{key} · GP={x:g}\n{y:.8g} {data['unit']}"})
             if points:
                 node.set('data-points', json.dumps(points))
             elif data['points']:
@@ -196,6 +208,8 @@ def export_report(source):
         '<div class="table-scroll" tabindex="0" role="region" aria-label="Tabel cu rezultate"><table>\n')
     md.renderer.rules['table_close'] = lambda tokens, idx, options, env: '</table></div>\n'
     counter = 0
+    metadata = {path.parent.name: json.loads(path.read_text())
+                for path in source.parent.glob('*/metadata.json')}
     with source.with_name('summary.csv').open(newline='') as stream:
         summary = list(csv.DictReader(stream))
 
@@ -218,10 +232,18 @@ def export_report(source):
             note = '<span class="directions">' + ''.join(
                 f'<span>{html.escape(machine)} · <b>{arrow}</b> {metric}</span>'
                 for machine in sorted({r['machine'] for r in summary})) + '</span>'
-        return '<span class="chart">' + note + interactive_svg(svg, f'chart{counter}-', token.content, summary) + '</span>' 
+        return (planned_chart(svg.stem)
+                + (allocation_panels() if svg.stem == 'allocation' else '')
+                + context(svg.stem, summary, metadata)
+                + '<span class="chart">' + note
+                + interactive_svg(svg, f'chart{counter}-', token.content, summary) + '</span>'
+                + findings(svg.stem, summary))
 
     md.renderer.rules['image'] = image
     body = md.render(source.read_text())
+    intro, extras = future_sections()
+    body = body.replace('<h2>', intro + '<h2>', 1)
+    body += measured_size_view(summary, interactive_svg) + extras
     document = '''<!doctype html>
 <html lang="ro"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -235,6 +257,12 @@ a{color:#1261a0}code{background:#edf1f5;padding:2px 5px;border-radius:4px;font-s
 th,td{padding:10px 12px;text-align:left;border-bottom:1px solid #dbe2e8}th{position:sticky;top:0;z-index:2;background:#edf2f7;box-shadow:0 1px 0 #b8c5d2}tr:nth-child(even){background:#f8fafc}
 .chart{display:block;overflow-x:auto;margin:28px 0}.chart svg{display:block;width:100%;height:auto;min-width:650px}
 .directions{display:flex;gap:16px;margin-bottom:8px}.directions>span{flex:1;background:#edf4fb;padding:8px 12px;border-radius:6px;font-size:13px}.directions b{font-size:22px;color:#126444}.chart-note{display:block;font-size:13px;color:#a00000;margin-bottom:8px}
+.plan-card{display:block;margin:20px 0;padding:18px 20px;background:#eef6ff;border:1px solid #b4d2ee;border-left:4px solid #286aa1;border-radius:8px}
+.plan-card>span,.plan-card>strong{display:block}.plan-card>strong{margin:4px 0 8px;color:#123d62}.plan-label{font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:#345d7c}.plan-question{margin-top:10px;color:#1f4968}
+.plan-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}.plan-grid .plan-card{margin:0}
+.chart-context{display:block;padding:14px 16px;background:#f0f2f5;font-size:13px;overflow-wrap:anywhere}
+.findings{display:block;background:#f1f8f2;border-left:3px solid #38834b;padding:14px 18px;margin:12px 0 24px}.findings>span{display:block;margin-top:8px}.size-panel{border:1px solid #dbe2e8;border-radius:8px;padding:16px;margin:18px 0}.size-panel{overflow-x:auto}.size-panel svg{display:block;width:100%;min-width:700px;height:auto}.size-panel p{font-size:13px}
+.next-study{border-bottom:1px solid #cad6e1;padding-bottom:16px}
 .series{transition:opacity .12s;cursor:pointer}.series.dimmed{opacity:.15}.series:focus{outline:none;filter:drop-shadow(0 0 2px #527a9e)}
 .tooltip{position:fixed;z-index:1000;pointer-events:none;white-space:pre-line;background:#142b42;color:white;padding:9px 12px;border-radius:6px;font-size:13px;box-shadow:0 3px 14px #0003;max-width:360px}.tooltip[hidden]{display:none}
 details{margin:24px 0;border:1px solid #dbe2e8;border-radius:8px;padding:12px 16px}summary{cursor:pointer;font-weight:600;color:#1261a0}details[open] summary{margin-bottom:16px}

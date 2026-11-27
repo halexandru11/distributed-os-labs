@@ -22,6 +22,8 @@ import socket
 import subprocess
 import sys
 import time
+import threading
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parent
@@ -41,13 +43,31 @@ for arrangement, loops in list(LOOPS.items()):
         for method in ("atomic", "reduction", "critical"):
             if method == "reduction" or arrangement in COMPARISON_ARRANGEMENTS:
                 LOOPS[f"{arrangement}_{method}"] = loops
-SHAPES = ((10, 10, 10), (100, 100, 100), (37, 83, 59),
-          (1000, 13, 29), (1000, 23, 800), (17, 1000, 31),
-          (19, 1000, 700), (11, 27, 1000))
+SHAPES = ((10, 10, 10), (100, 100, 100), (40, 80, 60),
+          (1000, 20, 40), (1000, 20, 800), (20, 1000, 40),
+          (20, 1000, 800), (20, 40, 1000))
 LARGE_SHAPES = ((10000, 20, 10000), (50, 10000, 80))
-THREAD_SHAPE = (73, 127, 89)
+THREAD_SHAPE = (80, 120, 100)
 SCALING_SHAPE = (240, 360, 280)
 LAYOUT_SHAPE = (800, 1200, 900)
+SYNCHRONIZATION_SHAPE = (20, 80, 30)
+
+SIZE_SWEEP_SHAPES = ((20, 30, 40), (40, 60, 80), (80, 120, 160),
+                     (160, 240, 320), (320, 480, 640), (640, 960, 1280),
+                     (800, 1200, 1600))
+GEOMETRY_SHAPES = ((1200, 80, 400), (80, 1200, 400), (400, 80, 1200))
+SIZE_VARIANTS = ("parallel_i", "collapse_ij", "nested_ij")
+ALLOCATION_SHAPES = ((20, 1200, 40), (100, 2400, 160))
+# Each tuple lists the i, j, k policies, including unused sequential loops.
+ALLOCATION_POLICIES = (
+    ("static", "static", "static"),
+    ("dynamic:8", "dynamic:8", "dynamic:8"),
+    ("guided:8", "guided:8", "guided:8"),
+    ("dynamic:1", "guided:2", "static:2"),
+    ("static:8", "dynamic:8", "guided:8"),
+    ("guided:8", "static:8", "dynamic:8"),
+    ("dynamic:8", "guided:8", "static:8"),
+)
 
 SCHEDULES = ("static", "static:1", "static:8", "dynamic:1", "dynamic:8", "guided:1", "guided:8")
 CSV_FIELDS = ("config_id", "campaign", "machine", "status", "variant", "n", "m", "r",
@@ -115,7 +135,7 @@ def build_plan(args, logical_cpus):
             plan.append(Config(campaign, *shape, variant, budget, schedule, layout, dataset, seed))
 
     if args.profile == "smoke":
-        add("smoke", [(3, 7, 5), (10, 10, 10)], tuple(dict.fromkeys(VARIANTS + SYNC_VARIANTS)), [4],
+        add("smoke", [(10, 20, 30), (10, 10, 10)], tuple(dict.fromkeys(VARIANTS + SYNC_VARIANTS)), [4],
             ("static", "dynamic:2", "guided:2"), ("row", "transposed"), [("random", 1001)])
     elif args.profile == "full":
         shapes = [tuple(map(int, shape.split("x"))) for shape in args.shapes]
@@ -126,7 +146,7 @@ def build_plan(args, logical_cpus):
         add("dimensions", SHAPES, VARIANTS[1:], [gp])
         add("dimensions_large", LARGE_SHAPES, ["parallel_i", "collapse_ij"], [gp],
             inputs=[("random", 1001)])
-        add("synchronization", [(13, 71, 29)], SYNC_VARIANTS, [8],
+        add("synchronization", [SYNCHRONIZATION_SHAPE], SYNC_VARIANTS, [8],
             ("static", "dynamic:8", "guided:8"), inputs=[("random", 1001)])
         add("threads", [THREAD_SHAPE], VARIANTS[1:], range(1, maximum+1),
             inputs=[("random", 1001+i) for i in range(args.series)])
@@ -138,18 +158,24 @@ def build_plan(args, logical_cpus):
             inputs=[("random", 1001+i) for i in range(args.series)])
         add("layout_large", [LAYOUT_SHAPE], ["parallel_i", "collapse_ij"], [gp],
             layouts=("row", "transposed"), inputs=[("random", 1001)])
-        # Hold the total GP at 8 while moving parallelism among nested levels.
+        add("size_sweep", SIZE_SWEEP_SHAPES, SIZE_VARIANTS, [gp],
+            inputs=[("random", 1001+i) for i in range(args.series)])
+        add("geometry", GEOMETRY_SHAPES, ["parallel_i", "parallel_j", "collapse_ij", "nested_ij"], [gp],
+            inputs=[("random", 1001+i) for i in range(args.series)])
+        add("input_values", [SCALING_SHAPE], ["parallel_i", "collapse_ij"], [gp])
+        # Hold GP at 8 while moving parallelism among nested levels.
         for variant in VARIANTS[7:]:
             loops = LOOPS[variant]
             splits = [(8,)+(1,)*(len(loops)-1), (1,)*(len(loops)-1)+(8,),
                       (4, 2) if len(loops) == 2 else (2, 2, 2)]
-            for split, mixed, (dataset, seed) in itertools.product(
-                    splits, (False, True), [("random", 1001+i) for i in range(args.series)]):
+            for shape, split, policies, (dataset, seed) in itertools.product(
+                    ALLOCATION_SHAPES, splits, ALLOCATION_POLICIES,
+                    [("random", 1001+i) for i in range(args.series)]):
                 threads = [1, 1, 1]
                 for loop, size in zip(loops, split):
                     threads[loop] = size
-                overrides = (("i", "dynamic:1"), ("j", "guided:2"), ("k", "static:2")) if mixed else ()
-                plan.append(Config("allocation", 7, 13, 11, variant, budget=8,
+                overrides = tuple(zip("ijk", policies))
+                plan.append(Config("allocation", *shape, variant, budget=8,
                                    dataset=dataset, seed=seed, threads=tuple(threads), overrides=overrides))
     # Every campaign/shape/input/layout has its own measured sequential baseline.
     baselines = {replace(config, variant="seq", budget=1, schedule="static", threads=(), overrides=())
@@ -234,6 +260,112 @@ def run_configuration(config, args, environment):
     return records
 
 
+
+class Progress:
+    """Persist invocation wall-time estimates without adding benchmark work."""
+
+    def __init__(self, folder, plan, rows, finished, args):
+        self.folder, self.plan, self.args = folder, plan, args
+        self.lock = threading.RLock()
+        self.stop = threading.Event()
+        self.started = time.monotonic()
+        self.done = set(finished)
+        self.samples = sum(row["status"] == "OK" for row in rows)
+        self.timeouts = sum(row["status"] == "TIMEOUT" for row in rows)
+        self.errors = sum(row["status"] == "ERROR" for row in rows)
+        self.walls = {}
+        for row in rows:
+            self.walls[row["config_id"]] = row["wall_seconds"]
+        self.current = None
+        self.current_start = None
+        self.state = "running"
+        self.log = (folder / "progress.log").open("a", buffering=1)
+        self.thread = threading.Thread(target=self.heartbeat, daemon=True)
+
+    def emit(self):
+        with self.lock:
+            now = time.monotonic()
+            groups, campaigns = defaultdict(list), defaultdict(list)
+            for config in self.plan:
+                if config.id in self.walls:
+                    groups[(config.campaign, config.n, config.m, config.r, config.variant)].append(self.walls[config.id])
+                    campaigns[config.campaign].append(self.walls[config.id])
+            all_walls = list(self.walls.values())
+            fallback = sum(all_walls) / len(all_walls) if all_walls else None
+            remaining = 0.0
+            matched = 0
+            current_elapsed = now - self.current_start if self.current_start else 0.0
+            ceiling = 0.0
+            counts = {name: {"total": count, "completed": 0} for name, count in Counter(c.campaign for c in self.plan).items()}
+            for config in self.plan:
+                if config.id in self.done:
+                    counts[config.campaign]["completed"] += 1
+                    continue
+                limit = self.args.large_timeout if (config.variant in ("seq", "parallel_i", "parallel_j", "collapse_ij") and config.n*config.m*config.r >= 100_000_000) else self.args.timeout
+                active = self.current is not None and config.id == self.current.id
+                spent = current_elapsed if active else 0.0
+                ceiling += max(0, limit - spent)
+                values = groups.get((config.campaign, config.n, config.m, config.r, config.variant))
+                if values:
+                    matched += 1
+                values = values or campaigns.get(config.campaign)
+                estimate = sum(values)/len(values) if values else fallback
+                if estimate is not None:
+                    # A slow active invocation must not disappear from the ETA.
+                    predicted = max(estimate, spent * 1.5) if active else estimate
+                    remaining += max(0, min(limit or predicted, predicted) - spent)
+            stamp = datetime.now(timezone.utc).isoformat()
+            report = dict(updated_utc=stamp, pid=os.getpid(), machine=socket.gethostname(),
+                          state=self.state, total_configurations=len(self.plan), completed_configurations=len(self.done),
+                          verified_samples=self.samples, timeouts=self.timeouts, errors=self.errors,
+                          current_config=dict(asdict(self.current), config_id=self.current.id) if self.current else None,
+                          current_started_utc=self.current_utc if self.current else None,
+                          current_elapsed_seconds=current_elapsed, session_elapsed_seconds=now-self.started,
+                          completed_invocation_wall_seconds=sum(all_walls),
+                          observed_wall_seconds_including_current=sum(all_walls)+current_elapsed,
+                          per_campaign=counts, eta_remaining_seconds=remaining if all_walls else None,
+                          eta_basis="whole-invocation wall times; campaign/shape/variant mean, then campaign mean, then global mean",
+                          eta_stratum_coverage=matched/max(1, len(self.plan)-len(self.done)),
+                          eta_uncertainty="uncalibrated" if len(self.done)<50 or matched/max(1,len(self.plan)-len(self.done))<0.5 else "provisional; unmeasured thread/policy effects and timeouts may change the estimate",
+                          worst_case_remaining_seconds=ceiling if self.args.timeout and self.args.large_timeout else None)
+            temporary = self.folder / "progress.json.tmp"
+            temporary.write_text(json.dumps(report, indent=2)+"\n")
+            temporary.replace(self.folder / "progress.json")
+            eta = f"{remaining/3600:.2f}h remaining" if all_walls else "ETA uncalibrated"
+            current = f"{self.current.campaign}/{self.current.variant} {self.current.n}x{self.current.m}x{self.current.r}, active {current_elapsed:.1f}s" if self.current else self.state
+            line = f"{stamp} {len(self.done)}/{len(self.plan)} configs; {self.samples} verified samples; {self.timeouts} timeouts; {self.errors} errors; {current}; {eta}; {report['eta_uncertainty']}"
+            self.log.write(line+"\n")
+            print(line, flush=True)
+
+    def heartbeat(self):
+        while not self.stop.wait(30):
+            self.emit()
+
+    def begin(self, config):
+        with self.lock:
+            self.current = config
+            self.current_start = time.monotonic()
+            self.current_utc = datetime.now(timezone.utc).isoformat()
+            self.emit()
+
+    def complete(self, config, records):
+        with self.lock:
+            self.done.add(config.id)
+            self.walls[config.id] = records[-1]["wall_seconds"]
+            self.samples += sum(r["status"] == "OK" for r in records)
+            self.timeouts += sum(r["status"] == "TIMEOUT" for r in records)
+            self.errors += sum(r["status"] == "ERROR" for r in records)
+            self.current = self.current_start = None
+            self.emit()
+
+    def close(self, state):
+        self.stop.set()
+        self.thread.join()
+        self.state = state
+        self.emit()
+        self.log.close()
+
+
 def collect(args):
     subprocess.run(["make", "-C", str(ROOT)], check=True)
     logical = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
@@ -268,21 +400,31 @@ def collect(args):
         rows = [row for row in rows if row["config_id"] in finished]
         raw_path.write_text("".join(json.dumps(row) + "\n" for row in rows))
     errors = []
+    progress = Progress(folder, plan, rows, finished, args)
+    progress.thread.start()
     with raw_path.open("a", buffering=1) as raw:
         for index, config in enumerate(plan, 1):
             if config.id in finished:
                 continue
-            records = run_configuration(config, args, environment)
+            progress.begin(config)
+            try:
+                records = run_configuration(config, args, environment)
+            except BaseException:
+                progress.errors += 1
+                progress.close("failed")
+                raise
             for record in records:
                 raw.write(json.dumps(record) + "\n")
                 rows.append(record)
                 if record["status"] == "ERROR":
                     errors.append(record)
+            progress.complete(config, records)
             if index % 50 == 0 or any(record["status"] != "OK" for record in records):
                 print(f"{socket.gethostname()}: {index}/{len(plan)} {config.campaign} {config.variant} "
                       f"{config.n}x{config.m}x{config.r} GP={config.budget} {records[-1]['status']}", flush=True)
             if errors:
                 break  # a wrong result is a failure, not a performance measurement
+    progress.close("failed" if errors else "completed")
     with (folder / "runs.csv").open("w", newline="") as output:
         writer = csv.DictWriter(output, fieldnames=CSV_FIELDS, extrasaction="ignore")
         writer.writeheader()

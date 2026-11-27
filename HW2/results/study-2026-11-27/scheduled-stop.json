@@ -1,0 +1,10 @@
+{
+  "deadline_local": "2026-11-27T14:45:00+02:00",
+  "deadline_utc": "2026-11-27T12:45:00+00:00",
+  "local_controller_pid": 2934190,
+  "remote_controller_pid": 3214845,
+  "local_collector_pid": 202703,
+  "remote_collector_pid": 36588,
+  "remote_scratch": "/tmp/sod-hw2.Wy1lZzVn",
+  "behavior": "Finish active invocation, intercept next invocation before any numerical work, restore executable, stop collector, preserve resume hashes"
+}

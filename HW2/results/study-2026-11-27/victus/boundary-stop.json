@@ -1,0 +1,24 @@
+{
+  "stopped_utc": "2026-11-27T12:45:00.896684+00:00",
+  "collector_pid": 36588,
+  "reason": "Scheduled boundary stop after the previous complete invocation",
+  "completed_configurations": 3718,
+  "verified_samples": 18590,
+  "timeouts": 0,
+  "errors": 0,
+  "next_unstarted_config": {
+    "campaign": "threads",
+    "n": 80,
+    "m": 120,
+    "r": 100,
+    "variant": "nested_ij",
+    "budget": 26,
+    "schedule": "static",
+    "layout": "row",
+    "dataset": "random",
+    "seed": 1005,
+    "threads": [],
+    "overrides": [],
+    "config_id": "9359b9f0c0b92b3aad1c"
+  }
+}

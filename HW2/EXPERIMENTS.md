@@ -11,9 +11,9 @@
 | Referință secvențială și corectitudine | verificarea fiecărui element după fiecare încălzire/repetare; teste cu oracle Python |
 | Măsurare doar calcule | timer în jurul apelului nucleului; pregătirea datelor și verificarea sunt separate |
 | Dimensiuni pe scară logaritmică | cuburi 10³ și 100³; forme inegale până la dimensiunea 10000 |
-| n mult mai mare decât m | (1000,13,29), (1000,23,800), (10000,20,10000) |
-| m mult mai mare decât n | (17,1000,31), (19,1000,700), (50,10000,80) |
-| r mult mai mare decât n,m | (11,27,1000) |
+| n mult mai mare decât m | (1000,20,40), (1000,20,800), (10000,20,10000) |
+| m mult mai mare decât n | (20,1000,40), (20,1000,800), (50,10000,80) |
+| r mult mai mare decât n,m | (20,40,1000) |
 | 5 serii aleatoare | seed-uri 1001–1005; aceleași perechi pentru variante/platforme |
 | Intrări „best” și „worst” | zeros și UINT64_MAX în campaniile dimensiuni și schedule |
 | Repetări și medii | 5 repetări după o încălzire; media repetărilor, apoi media pe seed-uri |
@@ -31,16 +31,23 @@ Enunțul cere o submulțime reprezentativă a unui domeniu de parametri foarte m
 
 | Campanie | Forme (n,m,r) | Variante | GP | Intrări | Alte variabile |
 | --- | --- | --- | --- | --- | --- |
-| dimensions | (10,10,10), (100,100,100), (37,83,59), (1000,13,29), (1000,23,800), (17,1000,31), (19,1000,700), (11,27,1000) | toate 12 + seq, reducere pentru k | 4 | 5 random + zeros + max | static, B row |
+| dimensions | (10,10,10), (100,100,100), (40,80,60), (1000,20,40), (1000,20,800), (20,1000,40), (20,1000,800), (20,40,1000) | toate 12 + seq, reducere pentru k | 4 | 5 random + zeros + max | static, B row |
 | dimensions_large | (10000,20,10000), (50,10000,80) | i, collapse ij + seq | 4 | 1 random | static, B row |
-| synchronization | (13,71,29) | parallel k, collapse jk, collapse ijk, nested ijk, fiecare cu atomic/reduction/critical + seq | 8 | 1 random | static, dynamic:8, guided:8 |
-| threads | (73,127,89) | toate 12 + seq | consecutiv 1–2×CPU logice, minimum 8 | 5 random | static, B row |
+| synchronization | (20,80,30) | parallel k, collapse jk, collapse ijk, nested ijk, fiecare cu atomic/reduction/critical + seq | 8 | 1 random | static, dynamic:8, guided:8 |
+| threads | (80,120,100) | toate 12 + seq | consecutiv 1–2×CPU logice, minimum 8 | 5 random | static, B row |
 | scaling | (240,360,280) | i, collapse ij + seq | aceeași plajă consecutivă | 5 random | static, B row |
-| schedules | (73,127,89) | toate 12 + seq | 4 | 5 random + zeros + max | cele 7 schedule-uri |
+| schedules | (80,120,100) | toate 12 + seq | 4 | 5 random + zeros + max | cele 7 schedule-uri |
 | schedules_large | (240,360,280) | i, collapse ij + seq | 4 | 5 random + zeros + max | cele 7 schedule-uri |
-| layout | (73,127,89) | toate 12 + seq | 4 | 5 random | B row/transposed |
+| layout | (80,120,100) | toate 12 + seq | 4 | 5 random | B row/transposed |
 | layout_large | (800,1200,900) | i, collapse ij + seq | 4 | 1 random | B row/transposed |
-| allocation | (7,13,11) | cele 6 variante nested/hybrid + seq | total 8 | 5 random | 3 repartizări × static/mixed per nivel |
+| allocation | (20,1200,40), (100,2400,160) | cele 6 variante nested/hybrid + seq | total 8 | 5 random | 3 repartizări × 7 configurații schedule |
+| size_sweep | (20,30,40), (40,60,80), (80,120,160), (160,240,320), (320,480,640), (640,960,1280), (800,1200,1600) | i, collapse ij, nested ij + seq | 4 | 5 random | static, B row, raport fix 2:3:4 |
+| geometry | (1200,80,400), (80,1200,400), (400,80,1200) | i, j, collapse ij, nested ij + seq | 4 | 5 random | static, B row, 38,4 milioane de produse |
+| input_values | (240,360,280) | i, collapse ij + seq | 4 | 5 random + zeros + max | static, B row |
+
+Pentru allocation, politicile i/j/k sunt static/static/static, dynamic:8/dynamic:8/dynamic:8, guided:8/guided:8/guided:8, dynamic:1/guided:2/static:2, static:8/dynamic:8/guided:8, guided:8/static:8/dynamic:8 și dynamic:8/guided:8/static:8. Graficele separă politicile uniforme și două grupuri mixte, apoi separă formele. Barele de dispersie reprezintă deviația standard a repetărilor, nu intervale de încredere. Pentru două niveluri testăm 8×1, 1×8, 4×2; pentru trei niveluri, 8×1×1, 1×1×8, 2×2×2.
+
+Raportul HTML include carduri cu configurațiile planificate, separat de graficele existente. Toate dimensiunile planificate sunt multipli de 10. Noua vedere pe dimensiuni reutilizează toate formele din datele vechi, ordonate după n×m×r, cu timpi în milisecunde pe axă logaritmică. Graficele includ toate variantele, grilă, legendă și evidențiere la hover; cardurile nu afirmă rezultate viitoare. Recomandăm un pilot cu `--series 1` înaintea colectării complete. Limita de 300 s este per invocare, nu per campanie.
 
 Variantele cu k paralel folosesc reducere OpenMP în campaniile generale. Doar `synchronization` compară cele trei metode de sincronizare. Bugetul 8 permite câte două fire pe fiecare nivel din nested ijk. Profilul `smoke` include și aceste metode pe matrici mici; `full` folosește cele 12 variante generale pe formele cerute.
 

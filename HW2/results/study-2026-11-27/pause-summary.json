@@ -1,0 +1,154 @@
+{
+  "HP-Laptop": {
+    "state": "paused",
+    "stopped_utc": "2026-11-27T12:47:39.608404+00:00",
+    "completed_configurations": 1876,
+    "total_configurations": 3683,
+    "verified_samples": 9380,
+    "partial_configurations": 0,
+    "timeouts": 0,
+    "errors": 0,
+    "session_wall_seconds": 6097.946646,
+    "per_campaign": {
+      "dimensions": {
+        "total": 728,
+        "completed": 370
+      },
+      "allocation": {
+        "total": 1270,
+        "completed": 648
+      },
+      "geometry": {
+        "total": 75,
+        "completed": 41
+      },
+      "threads": {
+        "total": 485,
+        "completed": 239
+      },
+      "schedules": {
+        "total": 595,
+        "completed": 314
+      },
+      "scaling": {
+        "total": 85,
+        "completed": 48
+      },
+      "synchronization": {
+        "total": 37,
+        "completed": 20
+      },
+      "schedules_large": {
+        "total": 105,
+        "completed": 45
+      },
+      "size_sweep": {
+        "total": 140,
+        "completed": 70
+      },
+      "layout": {
+        "total": 130,
+        "completed": 63
+      },
+      "input_values": {
+        "total": 21,
+        "completed": 10
+      },
+      "layout_large": {
+        "total": 6,
+        "completed": 6
+      },
+      "dimensions_large": {
+        "total": 6,
+        "completed": 2
+      }
+    },
+    "provisional_remaining_seconds": 5472.936904521605
+  },
+  "victus": {
+    "state": "paused",
+    "stopped_utc": "2026-11-27T12:45:00.896684+00:00",
+    "completed_configurations": 3718,
+    "total_configurations": 5363,
+    "verified_samples": 18590,
+    "partial_configurations": 0,
+    "timeouts": 0,
+    "errors": 0,
+    "session_wall_seconds": 5842.54507,
+    "per_campaign": {
+      "scaling": {
+        "total": 325,
+        "completed": 222
+      },
+      "synchronization": {
+        "total": 37,
+        "completed": 22
+      },
+      "dimensions": {
+        "total": 728,
+        "completed": 522
+      },
+      "allocation": {
+        "total": 1270,
+        "completed": 866
+      },
+      "threads": {
+        "total": 1925,
+        "completed": 1348
+      },
+      "layout_large": {
+        "total": 6,
+        "completed": 4
+      },
+      "geometry": {
+        "total": 75,
+        "completed": 50
+      },
+      "size_sweep": {
+        "total": 140,
+        "completed": 102
+      },
+      "schedules": {
+        "total": 595,
+        "completed": 397
+      },
+      "layout": {
+        "total": 130,
+        "completed": 96
+      },
+      "schedules_large": {
+        "total": 105,
+        "completed": 70
+      },
+      "input_values": {
+        "total": 21,
+        "completed": 14
+      },
+      "dimensions_large": {
+        "total": 6,
+        "completed": 5
+      }
+    },
+    "provisional_remaining_seconds": 1581.7567215443516
+  },
+  "resume_local": [
+    "sh",
+    "/home/mpiuser/sod/nfs-cloud/HW2/results/study-2026-11-27/resume.sh"
+  ],
+  "resume_victus": [
+    "ssh",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=5",
+    "victus",
+    "python3",
+    "/tmp/sod-hw2.Wy1lZzVn/benchmark.py",
+    "--profile",
+    "study",
+    "--collect-only",
+    "--output",
+    "/tmp/sod-hw2.Wy1lZzVn/results"
+  ],
+  "limitations": "Collection paused by user schedule; full study and measured report remain pending. All defaults and frozen sources preserved. Victus raw data also remains in its remote scratch directory."
+}

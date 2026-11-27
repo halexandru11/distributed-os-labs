@@ -78,6 +78,34 @@ class PlanTests(unittest.TestCase):
         self.assertNotIn("seconds", records[-1])
 
 
+class ProgressTests(unittest.TestCase):
+    def test_resume_counts_and_active_wall_time(self):
+        args = b.parser().parse_args([])
+        first = b.Config("test", 10, 20, 30, "seq")
+        second = b.replace(first, seed=1002)
+        rows = [dict(config_id=first.id, status="OK", wall_seconds=12) for _ in range(5)]
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            progress = b.Progress(folder, [first, second], rows, {first.id}, args)
+            progress.begin(second)
+            progress.current_start -= 20
+            progress.emit()
+            report = json.loads((folder / "progress.json").read_text())
+            self.assertEqual(report["completed_configurations"], 1)
+            self.assertEqual(report["verified_samples"], 5)
+            self.assertEqual(report["per_campaign"]["test"], {"total": 2, "completed": 1})
+            self.assertGreaterEqual(report["current_elapsed_seconds"], 20)
+            self.assertGreaterEqual(report["eta_remaining_seconds"], 10)
+            self.assertEqual(report["eta_uncertainty"], "uncalibrated")
+            self.assertFalse((folder / "progress.json.tmp").exists())
+            progress.complete(second, [dict(status="TIMEOUT", wall_seconds=300)])
+            report = json.loads((folder / "progress.json").read_text())
+            self.assertEqual(report["timeouts"], 1)
+            self.assertEqual(report["completed_configurations"], 2)
+            self.assertEqual(report["eta_remaining_seconds"], 0)
+            progress.log.close()
+
+
 @unittest.skipUnless(importlib.util.find_spec("matplotlib"), "analysis tests require Matplotlib")
 class AggregationTests(unittest.TestCase):
     def test_partial_seed_is_excluded_and_seed_means_have_equal_weight(self):

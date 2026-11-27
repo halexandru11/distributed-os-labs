@@ -1,0 +1,7 @@
+{
+  "host": "victus",
+  "pid": 36588,
+  "scratch": "/tmp/sod-hw2.Wy1lZzVn",
+  "progress": "/tmp/sod-hw2.Wy1lZzVn/results/victus/progress.json",
+  "resume_command": "ssh victus python3 /tmp/sod-hw2.Wy1lZzVn/benchmark.py --collect-only --output /tmp/sod-hw2.Wy1lZzVn/results --profile study"
+}

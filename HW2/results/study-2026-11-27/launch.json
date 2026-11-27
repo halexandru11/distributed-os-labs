@@ -1,0 +1,21 @@
+{
+  "pid": 202703,
+  "command": [
+    "python3",
+    "-u",
+    "/home/mpiuser/sod/nfs-cloud/HW2/benchmark.py",
+    "--profile",
+    "study",
+    "--collect-only",
+    "--output",
+    "/home/mpiuser/sod/nfs-cloud/HW2/results/study-2026-11-27"
+  ],
+  "cwd": "/home/mpiuser/sod/nfs-cloud/HW2",
+  "output": "/home/mpiuser/sod/nfs-cloud/HW2/results/study-2026-11-27",
+  "host": "HP-Laptop",
+  "second_host": "victus reachable; concurrent hosts authorized by user; one invocation per host",
+  "started_utc": "2026-11-27T11:06:01.454927+00:00",
+  "benchmark_sha256": "07d892f65b8ea41549f2d70544f348aa3c2141f816c448ea8206c4e8ef3b058e",
+  "preflight_log": "/tmp/hw2-preflight-final-20261127.log",
+  "victus_driver_pid": 1763467
+}
