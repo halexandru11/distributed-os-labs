@@ -61,7 +61,7 @@ Pentru fiecare configurație:
 5. Se face o încălzire verificată.
 6. Pentru fiecare repetare se resetează C, se măsoară nucleul, se verifică toate elementele și se emite o înregistrare JSON.
 
-Benchmark-ul folosește implicit o limită de 600 s pentru fiecare invocare, inclusiv cazurile mari. Limita include pregătirea, referința, încălzirea și repetările. Nu este un prag pentru timpul unui singur nucleu. Opțiunile `--timeout` și `--large-timeout` permit alte limite; `--timeout 0 --large-timeout 0` dezactivează ambele limite. Datele existente au fost colectate cu limitele istorice de 3 s, respectiv 30 s. Pentru noua colectare se folosește alt director `--output`, deoarece setările și scriptul s-au schimbat.
+Benchmark-ul folosește implicit o limită de 300 s, adică 5 minute, pentru fiecare invocare, inclusiv cazurile mari. Limita include pregătirea, referința, încălzirea și repetările. Nu este un prag pentru timpul unui singur nucleu. Opțiunile `--timeout` și `--large-timeout` permit alte limite; `--timeout 0 --large-timeout 0` dezactivează ambele limite. Datele existente au fost colectate cu limitele istorice de 3 s, respectiv 30 s. Pentru noua colectare se folosește alt director `--output`, deoarece setările și scriptul s-au schimbat.
 
 Se păstrează ieșirea completă deja emisă înainte de întrerupere. Un seed care nu a finalizat toate cele cinci repetări nu contribuie deloc la medie. Dacă un grup are doar o parte dintre seed-uri complete, este marcat PARTIAL și exclus din clasamente/grafice. Timeout-ul nu este înlocuit cu valoarea numerică a limitei. O eroare de calcul oprește colectarea cu eroare, în loc să devină un timp valid.
 
