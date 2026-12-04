@@ -55,5 +55,14 @@
     "max_threads": null
   },
   "plan_sha256": "bd4b905d2d69111a2cba9d7b2fee57947956a97e214ac7c76712e4e3479d1d93",
-  "configurations": 5363
+  "configurations": 5363,
+  "finished_utc": "2026-12-04T12:08:07.358442+00:00",
+  "load_end": [
+    2.99853515625,
+    2.828125,
+    2.8857421875
+  ],
+  "completed_configurations": 5363,
+  "successful_samples": 26815,
+  "timeouts": 0
 }
