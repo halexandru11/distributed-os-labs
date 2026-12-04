@@ -28,12 +28,17 @@ def mark_heatmap_minima(root, name, summary):
     machines = sorted({row['machine'] for row in summary})
     axes = [a for a in root.iter(SVG + 'g')
             if a.get('id', '').startswith('axes_')]
-    for axis, machine in zip(axes, machines):
+    description = root.find('.//{http://purl.org/dc/elements/1.1/}description')
+    scales = json.loads(description.text).get('_axes', []) if description is not None else []
+    for axis_index, (axis, machine) in enumerate(zip(axes, machines)):
         def tick_labels(direction):
-            return [''.join(n.text or '' for n in tick.iter() if n.tag is ET.Comment).strip()
+            return [(''.join(n.text or '' for n in tick.iter() if n.tag is ET.Comment).strip()
+                     or ''.join(n.text or '' for n in tick.iter(SVG + 'text')).strip())
                     for tick in axis.iter(SVG + 'g')
                     if tick.get('id', '').startswith(direction + 'tick_')]
         variants = tick_labels('y')
+        if not any(variants) and axis_index < len(scales):
+            variants = scales[axis_index].get('categories', [])
         columns = tick_labels('x')
         if name == 'dimensions':
             columns = [tuple(map(int, re.split('[×x]', label))) for label in columns]
@@ -163,6 +168,10 @@ def interactive_svg(path, prefix, label, summary=(), *, svg_text=None):
         line_handles = [(h, label) for h, label in handles
                         if h.get('id', '').startswith('line2d_')]
         for index, line in enumerate(lines):
+            data = tooltip_data.get(line.get('id'), {})
+            if data.get('label', '').startswith('_'):
+                line.set('pointer-events', 'none')
+                continue
             label = line_handles[index][1] if index < len(line_handles) else f'line-{index}'
             mark(line, label)
             if label == 'logical CPUs':
@@ -202,12 +211,51 @@ def interactive_svg(path, prefix, label, summary=(), *, svg_text=None):
     return ET.tostring(root, encoding='unicode')
 
 
+def comparison_layout(name):
+    compact = name in ('speedup', 'layout', 'measured_input_values') or name.startswith('synchronization_')
+    dense = name.startswith('allocation_')
+    return 'stacked' if dense else ('paired compact' if compact else 'paired roomy')
+
+
+def empty_machine_chart(path, prefix, machine):
+    """Keep the measured chart's axes and labels, but remove every data artist."""
+    root = ET.fromstring(path.read_text(), parser=ET.XMLParser(
+        target=ET.TreeBuilder(insert_comments=True)))
+    for parent in list(root.iter()):
+        for child in list(parent):
+            identifier = child.get('id', '')
+            comments = ' '.join(n.text or '' for n in child.iter() if n.tag is ET.Comment)
+            if (identifier.startswith(('line2d_data_', 'patch_data_', 'LineCollection_', 'legend_'))
+                    or child.tag in (SVG + 'image', SVG + 'metadata')
+                    or identifier == 'axes_2'
+                    or identifier.startswith('text_') and 'HP-Laptop:' in comments):
+                parent.remove(child)
+    _, _, width, height = map(float, root.get('viewBox').split())
+    message = ET.SubElement(root, SVG + 'g', {'class': 'empty-machine-message'})
+    ET.SubElement(message, SVG + 'rect', {
+        'x': str(width * .24), 'y': str(height * .37),
+        'width': str(width * .55), 'height': str(height * .22),
+        'rx': '6', 'fill': '#f4f6f8', 'stroke': '#b8c5d2'})
+    for y, text in ((.45, machine + ': rezultate în așteptare'),
+                    (.51, 'Campania salvată este incompletă.')):
+        ET.SubElement(message, SVG + 'text', {
+            'x': str(width * .515), 'y': str(height * y),
+            'text-anchor': 'middle', 'font-size': '12',
+            'font-family': 'sans-serif', 'fill': '#526477'}).text = text
+    return interactive_svg(Path('empty.svg'), prefix, machine + ': grafic fără date',
+                           svg_text=ET.tostring(root, encoding='unicode'))
+
+
 def export_report(source):
     md = MarkdownIt('commonmark', {'html': True}).enable('table')
     md.renderer.rules['table_open'] = lambda tokens, idx, options, env: (
         '<div class="table-scroll" tabindex="0" role="region" aria-label="Tabel cu rezultate"><table>\n')
     md.renderer.rules['table_close'] = lambda tokens, idx, options, env: '</table></div>\n'
     counter = 0
+    measured = '<!-- completed-study -->' in source.read_text()
+    manifest_path = source.with_name('report-data.json')
+    manifest = json.loads(manifest_path.read_text()) if measured and manifest_path.is_file() else {}
+    empty_victus = 'victus' in manifest.get('excluded_machines', {})
     metadata = {path.parent.name: json.loads(path.read_text())
                 for path in source.parent.glob('*/metadata.json')}
     with source.with_name('summary.csv').open(newline='') as stream:
@@ -221,6 +269,9 @@ def export_report(source):
         if not svg.is_file():
             raise FileNotFoundError(f'Missing SVG chart: {svg}')
         counter += 1
+        chart_summary = summary
+        if measured:
+            chart_summary = [r for r in summary if r['machine'] == svg.parent.name]
         if svg.stem in ('dimensions', 'schedules'):
             note = '<span class="chart-note">Chenar roșu: cel mai mic timp valid din fiecare coloană. Egalitățile sunt marcate împreună.</span>'
         elif svg.stem == 'allocation':
@@ -231,7 +282,31 @@ def export_report(source):
             metric = 'Accelerare mai mare = mai bine' if up else 'Timp mai mic = mai bine'
             note = '<span class="directions">' + ''.join(
                 f'<span>{html.escape(machine)} · <b>{arrow}</b> {metric}</span>'
-                for machine in sorted({r['machine'] for r in summary})) + '</span>'
+                for machine in sorted({r['machine'] for r in chart_summary})) + '</span>'
+        if measured:
+            measured_svg = interactive_svg(svg, f'chart{counter}-', token.content, chart_summary)
+            victus_svg = svg.parent.parent / 'victus' / svg.name
+            has_victus = 'victus' in manifest.get('machines', []) and victus_svg.is_file()
+            if (empty_victus or has_victus) and svg.parent.name == 'HP-Laptop':
+                layout = comparison_layout(svg.stem)
+                if has_victus:
+                    companion = interactive_svg(victus_svg, f'victus{counter}-', token.content,
+                                                [r for r in summary if r['machine'] == 'victus'])
+                    companion_class, companion_caption = '', ''
+                else:
+                    companion = empty_machine_chart(svg, f'empty{counter}-', 'Victus')
+                    companion_class = ' empty-machine'
+                    companion_caption = ('<span class="empty-caption">Fără rezultate în acest panou. '
+                                         'Axele sunt păstrate din graficul HP-Laptop pentru previzualizarea aranjării.</span>')
+                return (f'<span class="machine-comparison {layout}">'
+                        '<span class="machine-panel"><strong>HP-Laptop</strong>'
+                        '<span class="chart">' + note + measured_svg + '</span>'
+                        + '</span>'
+                        f'<span class="machine-panel{companion_class}"><strong>Victus</strong>'
+                        '<span class="chart">' + note.replace('HP-Laptop', 'Victus')
+                        + companion + '</span>' + companion_caption
+                        + '</span></span>')
+            return '<span class="chart">' + note + measured_svg + '</span>'
         return (planned_chart(svg.stem)
                 + (allocation_panels() if svg.stem == 'allocation' else '')
                 + context(svg.stem, summary, metadata)
@@ -241,21 +316,25 @@ def export_report(source):
 
     md.renderer.rules['image'] = image
     body = md.render(source.read_text())
-    intro, extras = future_sections()
-    body = body.replace('<h2>', intro + '<h2>', 1)
-    body += measured_size_view(summary, interactive_svg) + extras
+    if not measured:
+        intro, extras = future_sections()
+        body = body.replace('<h2>', intro + '<h2>', 1)
+        body += measured_size_view(summary, interactive_svg) + extras
     document = '''<!doctype html>
 <html lang="ro"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>HW2 | Rezultate experimentale măsurate</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f4f6f8;color:#202b38;font:16px/1.65 system-ui,sans-serif}
-main{max-width:1200px;margin:32px auto;padding:32px 40px;background:white;border-radius:12px}
+main{max-width:1600px;margin:32px auto;padding:32px 40px;background:white;border-radius:12px}
 h1,h2{line-height:1.25;color:#102d49}h1{font-size:2rem}h2{margin-top:2.4rem;font-size:1.4rem}
 a{color:#1261a0}code{background:#edf1f5;padding:2px 5px;border-radius:4px;font-size:.88em}
 .table-scroll{overflow:auto;max-height:70vh;margin:24px 0;border:1px solid #dbe2e8;border-radius:6px}table{border-collapse:separate;border-spacing:0;font-size:.85rem;width:100%}
 th,td{padding:10px 12px;text-align:left;border-bottom:1px solid #dbe2e8}th{position:sticky;top:0;z-index:2;background:#edf2f7;box-shadow:0 1px 0 #b8c5d2}tr:nth-child(even){background:#f8fafc}
 .chart{display:block;overflow-x:auto;margin:28px 0}.chart svg{display:block;width:100%;height:auto;min-width:650px}
+.machine-comparison{display:grid;gap:24px;margin:28px 0}.machine-comparison.paired{grid-template-columns:repeat(2,minmax(0,1fr))}.machine-panel{display:block;min-width:0}.machine-panel>strong{display:block;color:#102d49;margin-bottom:8px}.machine-panel .chart{margin:0}.paired.compact .chart svg,.paired.roomy .chart svg{min-width:0}.empty-caption{display:block;font-size:13px;color:#526477;margin-top:8px}.empty-machine .chart svg{opacity:.85}
+@media(max-width:1000px){.machine-comparison.roomy{grid-template-columns:1fr}}
+@media(max-width:1000px){.machine-comparison.paired{grid-template-columns:1fr}.paired.compact .chart svg,.paired.roomy .chart svg{min-width:0}}
 .directions{display:flex;gap:16px;margin-bottom:8px}.directions>span{flex:1;background:#edf4fb;padding:8px 12px;border-radius:6px;font-size:13px}.directions b{font-size:22px;color:#126444}.chart-note{display:block;font-size:13px;color:#a00000;margin-bottom:8px}
 .plan-card{display:block;margin:20px 0;padding:18px 20px;background:#eef6ff;border:1px solid #b4d2ee;border-left:4px solid #286aa1;border-radius:8px}
 .plan-card>span,.plan-card>strong{display:block}.plan-card>strong{margin:4px 0 8px;color:#123d62}.plan-label{font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:#345d7c}.plan-question{margin-top:10px;color:#1f4968}
@@ -305,8 +384,10 @@ for (const item of document.querySelectorAll('[data-tooltip], [data-points]')) {
 }
 addEventListener('scroll', hideTooltip, true);
 for (const chart of document.querySelectorAll('.chart')) {
+  const comparison = chart.closest('.machine-comparison') || chart;
+  const peers = [...comparison.querySelectorAll('[data-series]')];
   const series = [...chart.querySelectorAll('[data-series]')];
-  const highlight = key => series.forEach(item => item.classList.toggle('dimmed', Boolean(key) && item.dataset.series !== key));
+  const highlight = key => peers.forEach(item => item.classList.toggle('dimmed', Boolean(key) && item.dataset.series !== key));
   for (const item of series) {
     item.addEventListener('pointerenter', () => highlight(item.dataset.series));
     item.addEventListener('pointerleave', () => highlight(null));

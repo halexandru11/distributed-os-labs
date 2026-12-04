@@ -118,6 +118,29 @@ Profilul `full` adaugă referințele seq o singură dată pentru fiecare formă/
 
 Reexecutarea unei colectări locale o reia din `runs.jsonl`. Scriptul refuză amestecarea datelor cu surse, plan, mediu OpenMP sau setări diferite. Dacă o invocare a fost întreruptă extern înainte de a finaliza sau marca TIMEOUT, probele ei incomplete sunt eliminate la reluare. Datele dintr-o colectare remote întreruptă rămân în directorul temporar indicat în mesajul de eroare și pot fi recuperate prin SSH/SCP.
 
+## Campania suplimentară pentru atomic și critical
+
+Profilul `sync-extension` folosește permanent doar `collapse_ijk` și `nested_ijk`, fiecare cu atomic și critical. Intrările random folosesc seed-urile 1001, 1002 și 1003. Cazurile zeros și max rămân doar pentru forma 100×100×100 din comparația valorilor de intrare. Fiecare configurație nouă are trei repetări după o încălzire, cu limită de 300 s per invocare.
+
+Planul derivă configurațiile din `results/study-2026-11-27/<hostname>/plan.json`. Nu reexecută variantele seq sau reduction. Campaniile extinse sunt dimensions, threads, schedules, layout și allocation. Formele, politicile, layout-urile și repartizările de fire provin din planul salvat.
+
+Pe HP-Laptop sunt 560 de configurații țintă. Pe Victus sunt 848 dacă păstrăm bugetele de thread-uri din planul său original, până la GP=32. Pentru aceeași comparație cu HP-Laptop, limităm campania threads la GP=8 și obținem 560 de configurații și pe Victus.
+
+```bash
+# HP-Laptop, colectare sau reluare locală în directorul suplimentar
+python3 benchmark.py --profile sync-extension --hosts local \
+  --output results/study-sync-extension --collect-only
+
+# Victus, când rulăm local pe acel laptop, cu aceeași limită GP=8
+python3 benchmark.py --profile sync-extension --hosts local --max-threads 8 \
+  --source-plan results/study-2026-11-27/victus/plan.json \
+  --output results/study-sync-extension --collect-only
+```
+
+Colectările existente păstrează `plan.json` și toate rezultatele obținute. `active_config_ids` din metadata.json identifică ținta redusă; configurațiile excluse nu mai pornesc. `repeats_by_config` păstrează numărul declarat de repetări pentru fiecare configurație, inclusiv cele cinci repetări din invocările încheiate înaintea schimbării. Migrarea selecției este explicită prin `--migrate-selection` și arhivează fișierele anterioare. Nu edita manual planul sau metadatele unei colectări active.
+
+Raportul încarcă automat campania originală și `results/study-sync-extension`. Include doar configurațiile active și așteaptă încheierea tuturor seed-urilor planificate pentru un grup. Un seed incomplet sau cu timeout nu intră în clasamente. Celulele Victus fără măsurători suplimentare rămân goale.
+
 ## Limite asumate
 
 - Aritmetica este uint64_t modulo 2⁶⁴. Nu se măsoară precizie arbitrară și nu se compară mai multe tipuri numerice; acestea sunt extensii opționale în enunț.

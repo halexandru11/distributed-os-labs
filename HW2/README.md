@@ -4,7 +4,7 @@ Rezolvarea [temei 2](https://edu.info.uaic.ro/sisteme-de-operare-distribuite/SOD
 
 - [Exemple de rulare](USAGE.md) și [vizualizare interactivă](USAGE.html).
 - [Metodologia și reproducerea studiului](EXPERIMENTS.md).
-- [Raport](results/study/report.md), [prezentare HTML](results/study/dashboard.html), [date CSV](results/study/summary.csv) și [grafice PNG/SVG](figures/study/).
+- [Raport](results/study/report.md), [prezentare HTML](results/study/report.html), [date CSV](results/study/summary.csv) și [grafice PNG/SVG](figures/study-completed/).
 
 ## Compilare și rulare
 
@@ -78,10 +78,13 @@ Matricile folosesc `uint64_t`, cu aritmetică modulo 2⁶⁴. Opțiunea `--datas
 # Colectarea studiului pe ambele calculatoare
 python3 benchmark.py --hosts local HP-Laptop --collect-only
 
+# Completarea atomic/critical, local, cu planul redus și trei repetări
+python3 benchmark.py --profile sync-extension --hosts local --collect-only --output results/study-sync-extension
+
 # Regenerarea raportului din datele existente
-python3 analyze.py --input results/study
-# Dacă Matplotlib și NumPy lipsesc
-uv run --with matplotlib --with numpy python analyze.py --input results/study
+python3 measured_report.py
+# Cu dependențele Python într-un mediu temporar
+uv run --with matplotlib --with numpy --with markdown-it-py python measured_report.py
 
 # Probă de colectare într-un director separat
 python3 benchmark.py --profile smoke --collect-only --output /tmp/hw2-smoke

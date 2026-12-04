@@ -1,0 +1,44 @@
+{
+  "updated_utc": "2026-12-04T14:55:02.522629+00:00",
+  "pid": 1558297,
+  "machine": "HP-Laptop",
+  "state": "running",
+  "total_configurations": 1660,
+  "completed_configurations": 172,
+  "verified_samples": 860,
+  "timeouts": 0,
+  "errors": 0,
+  "current_config": null,
+  "current_started_utc": null,
+  "current_elapsed_seconds": 0.0,
+  "session_elapsed_seconds": 839.4965792580006,
+  "completed_invocation_wall_seconds": 802.8601285720288,
+  "observed_wall_seconds_including_current": 802.8601285720288,
+  "per_campaign": {
+    "allocation": {
+      "total": 420,
+      "completed": 54
+    },
+    "threads": {
+      "total": 320,
+      "completed": 38
+    },
+    "dimensions": {
+      "total": 448,
+      "completed": 34
+    },
+    "schedules": {
+      "total": 392,
+      "completed": 40
+    },
+    "layout": {
+      "total": 80,
+      "completed": 6
+    }
+  },
+  "eta_remaining_seconds": 5654.468250077065,
+  "eta_basis": "whole-invocation wall times; campaign/shape/variant mean, then campaign mean, then global mean",
+  "eta_stratum_coverage": 0.8225806451612904,
+  "eta_uncertainty": "provisional; unmeasured thread/policy effects and timeouts may change the estimate",
+  "worst_case_remaining_seconds": 446400.0
+}

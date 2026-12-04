@@ -3,6 +3,12 @@
 
 The study profile varies one factor at a time; full traverses a Cartesian grid.
 Each invocation runs in isolation, flushes verified samples, and has an optional wall timeout.
+The sync-extension profile clones only collapse_ijk/nested_ijk atomic/critical inputs
+from the local host's frozen plan. It selects random seeds 1001..1003 in dimensions,
+threads, schedules, layout and allocation, plus zeros/max at the 100-cube dimensions
+input. Its default is three measured repeats and one warmup. Explicit max-threads
+caps only the threads campaign. No sequential baselines or reductions are added.
+An existing full supplemental plan can retain inactive results via active_config_ids.
 """
 import argparse
 import csv
@@ -122,7 +128,52 @@ def datasets(series):
     return [("random", 1001 + i) for i in range(series)] + [("zeros", 1001), ("max", 1001)]
 
 
+SYNC_SOURCE = ROOT / "results/study-2026-11-27" / socket.gethostname() / "plan.json"
+SYNC_CAMPAIGNS = ("dimensions", "threads", "schedules", "layout", "allocation")
+KERNEL_SHA256 = "e8ef94bc1b2afc9d57fc47a909813ef8c84adb21fa4a925aa7a777caf331f8d8"
+
+
+SYNC_POLICY = dict(arrangements=["collapse_ijk", "nested_ijk"], random_seeds=[1001, 1002, 1003],
+                   default_repeats=3, input_filter="random in all selected campaigns; zeros/max only dimensions 100x100x100")
+
+
+def selected_sync_config(config):
+    if config.variant not in {f"{name}_{method}" for name in SYNC_POLICY["arrangements"]
+                              for method in ("atomic", "critical")}:
+        return False
+    if config.dataset == "random":
+        return config.seed in SYNC_POLICY["random_seeds"]
+    return (config.campaign == "dimensions" and (config.n, config.m, config.r) == (100, 100, 100)
+            and config.dataset in ("zeros", "max"))
+
+
+def config_from_dict(row):
+    return Config(**dict(row, threads=tuple(row["threads"]),
+                         overrides=tuple(tuple(item) for item in row["overrides"])))
+
+
+def sync_extension_plan(source, selected=True):
+    """Clone frozen reduction inputs, changing only the synchronization method."""
+    plan = []
+    for row in json.loads(Path(source).read_text()):
+        if row["campaign"] not in SYNC_CAMPAIGNS:
+            continue
+        if row["variant"] not in {f"{name}_reduction" for name in COMPARISON_ARRANGEMENTS}:
+            continue
+        row = dict(row, threads=tuple(row["threads"]),
+                   overrides=tuple(tuple(item) for item in row["overrides"]))
+        original = Config(**row)
+        for method in ("atomic", "critical"):
+            plan.append(replace(original, variant=original.variant.removesuffix("reduction") + method))
+    if not plan or len(plan) != len({config.id for config in plan}):
+        raise ValueError("supplemental source must yield a nonempty, unique plan")
+    return [config for config in plan if selected_sync_config(config)] if selected else plan
+
+
 def build_plan(args, logical_cpus):
+    if args.profile == "sync-extension":
+        return [config for config in sync_extension_plan(args.source_plan)
+                if config.campaign != "threads" or not args.max_threads or config.budget <= args.max_threads]
     maximum = args.max_threads or max(8, 2 * logical_cpus)
     if maximum > 256:
         raise ValueError("maximum total thread budget supported by the executable is 256")
@@ -366,49 +417,131 @@ class Progress:
         self.log.close()
 
 
+def completed_configs(plan, rows, repeats_by_config):
+    groups = defaultdict(list)
+    for row in rows:
+        groups[row["config_id"]].append(row)
+    return {config.id for config in plan
+            if sum(row["status"] == "OK" for row in groups[config.id]) == repeats_by_config[config.id]
+            or any(row["status"] != "OK" for row in groups[config.id])}
+
+
+def migrate_repeats(previous, current, plan, rows):
+    """Explicitly migrate unfinished supplemental invocations from five to three."""
+    old_settings, new_settings = previous["settings"], current["settings"]
+    if (old_settings["profile"], old_settings["repeats"], new_settings["repeats"]) != ("sync-extension", 5, 3):
+        raise ValueError("repeat migration requires sync-extension, from 5 repeats to 3")
+    if dict(old_settings, repeats=3) != new_settings:
+        raise ValueError("repeat migration cannot change other settings")
+    for key in ("source_sha256", "plan_sha256", "openmp_environment", "supplemental_source_sha256"):
+        if previous[key] != current[key]:
+            raise ValueError(f"repeat migration cannot change {key}")
+    old_map = previous.get("repeats_by_config", {config.id: 5 for config in plan})
+    finished = completed_configs(plan, rows, old_map)
+    updated = dict(previous, settings=new_settings, benchmark_sha256=current["benchmark_sha256"],
+                   repeats_by_config={config.id: old_map[config.id] if config.id in finished else 3
+                                      for config in plan})
+    updated.setdefault("repeat_migrations", []).append(dict(
+        created_utc=datetime.now(timezone.utc).isoformat(), old_default=5, new_default=3,
+        preserved_configurations=len(finished), previous_benchmark_sha256=previous["benchmark_sha256"]))
+    return updated
+
+
 def collect(args):
+    if args.profile == "sync-extension":
+        if hashlib.sha256((ROOT / "matmul.c").read_bytes()).hexdigest() != KERNEL_SHA256:
+            raise RuntimeError("frozen kernel SHA256 mismatch")
+        if args.repeats not in (3, 5) or (args.warmups, args.timeout, args.large_timeout) != (1, 300, 300):
+            raise ValueError("sync-extension requires 3 or 5 repeats, 1 warmup and 300s timeouts")
+        if Path(args.output).resolve() == SYNC_SOURCE.parent.parent:
+            raise ValueError("cannot write into the frozen study")
     subprocess.run(["make", "-C", str(ROOT)], check=True)
     logical = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
     plan = build_plan(args, logical)
     if args.campaigns:
         plan = [config for config in plan if config.campaign in args.campaigns]
     environment = dict(os.environ, OMP_WAIT_POLICY="PASSIVE", OMP_DYNAMIC="FALSE", OMP_PROC_BIND="FALSE")
+    target_plan = plan
+    folder = Path(args.output).resolve() / socket.gethostname()
+    metadata_path, raw_path = folder / "metadata.json", folder / "runs.jsonl"
+    previous = json.loads(metadata_path.read_text()) if metadata_path.exists() else None
+    if args.profile == "sync-extension" and previous and (args.migrate_selection or "active_config_ids" in previous):
+        plan = [config_from_dict(row) for row in json.loads((folder / "plan.json").read_text())]
+        if not {c.id for c in target_plan} <= {c.id for c in plan}:
+            raise ValueError("selected target must be contained in the retained plan")
     info = metadata(args, plan, environment)
+    if args.profile == "sync-extension":
+        info["supplemental_source"] = str(Path(args.source_plan).resolve())
+        info["supplemental_source_sha256"] = hashlib.sha256(Path(args.source_plan).read_bytes()).hexdigest()
     folder = Path(args.output).resolve() / socket.gethostname()
     folder.mkdir(parents=True, exist_ok=True)
     metadata_path, raw_path = folder / "metadata.json", folder / "runs.jsonl"
+    rows = [json.loads(line) for line in raw_path.read_text().splitlines()] if raw_path.exists() else []
     if metadata_path.exists():
         previous = json.loads(metadata_path.read_text())
-        for key in ("source_sha256", "benchmark_sha256", "plan_sha256", "settings", "openmp_environment"):
-            if previous[key] != info[key]:
-                raise RuntimeError(f"{folder}: {key} changed; use a new output directory")
-        info = previous
+        if args.migrate_selection:
+            if args.profile != "sync-extension":
+                raise ValueError("selection migration requires sync-extension")
+            for key in ("source_sha256", "plan_sha256", "settings", "openmp_environment", "supplemental_source_sha256"):
+                if previous[key] != info[key]:
+                    raise ValueError(f"selection migration cannot change {key}")
+            archive = folder / "archives" / datetime.now(timezone.utc).strftime("before-selection-%Y%m%dT%H%M%S%fZ")
+            archive.mkdir(parents=True)
+            for name in ("plan.json", "metadata.json", "runs.jsonl", "runs.csv", "progress.json", "progress.log"):
+                if (folder / name).exists():
+                    shutil.copy2(folder / name, archive / name)
+            info = dict(previous, benchmark_sha256=info["benchmark_sha256"],
+                        active_config_ids=[c.id for c in target_plan], active_target_count=len(target_plan),
+                        selection_policy=SYNC_POLICY, selection_archive=str(archive))
+            metadata_path.write_text(json.dumps(info, indent=2) + "\n")
+        elif args.migrate_repeats:
+            info = migrate_repeats(previous, info, plan, rows)
+            temporary = metadata_path.with_suffix(".json.tmp")
+            temporary.write_text(json.dumps(info, indent=2) + "\n")
+            temporary.replace(metadata_path)
+        else:
+            for key in ("source_sha256", "benchmark_sha256", "plan_sha256", "settings", "openmp_environment"):
+                if previous[key] != info[key]:
+                    raise RuntimeError(f"{folder}: {key} changed; use a new output directory")
+            info = previous
     else:
+        if args.migrate_repeats:
+            raise ValueError("repeat migration requires existing metadata")
+        info["repeats_by_config"] = {config.id: args.repeats for config in plan}
+        if args.profile == "sync-extension":
+            info.update(active_config_ids=[c.id for c in target_plan], active_target_count=len(target_plan),
+                        selection_policy=SYNC_POLICY)
         metadata_path.write_text(json.dumps(info, indent=2) + "\n")
         (folder / "plan.json").write_text(json.dumps([asdict(config) for config in plan], indent=2) + "\n")
-    rows, finished = [], set()
-    if raw_path.exists():
-        for line in raw_path.read_text().splitlines():
-            row = json.loads(line)
-            rows.append(row)
-        # Resume only configurations with a terminal event or all repetitions.
-        for config in plan:
-            samples = [row for row in rows if row["config_id"] == config.id]
-            if len([row for row in samples if row["status"] == "OK"]) == args.repeats or any(row["status"] != "OK" for row in samples):
-                finished.add(config.id)
-        # Drop samples from an externally interrupted invocation before rerunning it.
-        rows = [row for row in rows if row["config_id"] in finished]
-        raw_path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    repeats_by_config = info.get("repeats_by_config", {config.id: args.repeats for config in plan})
+    if set(repeats_by_config) != {config.id for config in plan}:
+        raise ValueError("repeats_by_config must cover exactly the plan")
+    finished = completed_configs(plan, rows, repeats_by_config)
+    # Drop only samples from an interrupted invocation, using its declared count.
+    rows = [row for row in rows if row["config_id"] in finished]
+    raw_path.write_text("".join(json.dumps(row) + "\n" for row in rows))
     errors = []
-    progress = Progress(folder, plan, rows, finished, args)
+    active_ids = set(info.get("active_config_ids", [c.id for c in plan]))
+    if not active_ids <= {c.id for c in plan}:
+        raise ValueError("active_config_ids must be contained in the plan")
+    active_plan = [c for c in plan if c.id in active_ids]
+    active_rows = [row for row in rows if row["config_id"] in active_ids]
+    progress = Progress(folder, active_plan, active_rows, finished & active_ids, args)
     progress.thread.start()
-    with raw_path.open("a", buffering=1) as raw:
-        for index, config in enumerate(plan, 1):
+    csv_path = folder / "runs.csv"
+    with csv_path.open("w", newline="") as output:
+        writer = csv.DictWriter(output, fieldnames=CSV_FIELDS, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
+    with raw_path.open("a", buffering=1) as raw, csv_path.open("a", newline="", buffering=1) as live_csv:
+        live_writer = csv.DictWriter(live_csv, fieldnames=CSV_FIELDS, extrasaction="ignore")
+        for index, config in enumerate(active_plan, 1):
             if config.id in finished:
                 continue
             progress.begin(config)
             try:
-                records = run_configuration(config, args, environment)
+                invocation_args = argparse.Namespace(**dict(vars(args), repeats=repeats_by_config[config.id]))
+                records = run_configuration(config, invocation_args, environment)
             except BaseException:
                 progress.errors += 1
                 progress.close("failed")
@@ -416,11 +549,12 @@ def collect(args):
             for record in records:
                 raw.write(json.dumps(record) + "\n")
                 rows.append(record)
+                live_writer.writerow(record)
                 if record["status"] == "ERROR":
                     errors.append(record)
             progress.complete(config, records)
             if index % 50 == 0 or any(record["status"] != "OK" for record in records):
-                print(f"{socket.gethostname()}: {index}/{len(plan)} {config.campaign} {config.variant} "
+                print(f"{socket.gethostname()}: {index}/{len(active_plan)} {config.campaign} {config.variant} "
                       f"{config.n}x{config.m}x{config.r} GP={config.budget} {records[-1]['status']}", flush=True)
             if errors:
                 break  # a wrong result is a failure, not a performance measurement
@@ -432,7 +566,8 @@ def collect(args):
             writer.writerow({key: canonical(value) if isinstance(value, (list, dict)) else value
                              for key, value in row.items()})
     info.update(finished_utc=datetime.now(timezone.utc).isoformat(), load_end=os.getloadavg(),
-                completed_configurations=len({row["config_id"] for row in rows}),
+                completed_configurations=len({row["config_id"] for row in rows} & active_ids),
+                retained_completed_configurations=len({row["config_id"] for row in rows}),
                 successful_samples=sum(row["status"] == "OK" for row in rows),
                 timeouts=sum(row["status"] == "TIMEOUT" for row in rows))
     metadata_path.write_text(json.dumps(info, indent=2) + "\n")
@@ -472,13 +607,25 @@ def collect_remote(host, args):
         subprocess.run(ssh + [shlex.join(["python3", "-c", "import shutil,sys; shutil.rmtree(sys.argv[1])", scratch])], check=True)
 
 
+class BenchmarkParser(argparse.ArgumentParser):
+    def parse_args(self, args=None, namespace=None):
+        parsed = super().parse_args(args, namespace)
+        if parsed.repeats is None:
+            parsed.repeats = 3 if parsed.profile == "sync-extension" else 5
+        return parsed
+
+
 def parser():
-    result = argparse.ArgumentParser(description=__doc__)
-    result.add_argument("--profile", choices=("smoke", "study", "full"), default="study")
+    result = BenchmarkParser(description=__doc__)
+    result.add_argument("--profile", choices=("smoke", "study", "full", "sync-extension"), default="study")
+    result.add_argument("--source-plan", type=Path, default=SYNC_SOURCE)
+    result.add_argument("--migrate-selection", action="store_true", help="archive existing supplemental files and activate the selected arrangements/seeds/inputs")
+    result.add_argument("--migrate-repeats", action="store_true", help="preserve completed five-repeat supplemental configs and use three for unfinished configs")
+    result.add_argument("--plan-only", action="store_true", help="print plan counts without compiling or timing")
     result.add_argument("--hosts", nargs="+", default=["local"], help="sequential collection on local and/or SSH hosts")
     result.add_argument("--output", type=Path, default=ROOT / "results" / "study")
     result.add_argument("--series", type=int, default=5, help="independent random matrix pairs")
-    result.add_argument("--repeats", type=int, default=5, help="timings per identical pair and configuration")
+    result.add_argument("--repeats", type=int, default=None, help="timings per identical pair and configuration; default 3 for sync-extension, 5 otherwise")
     result.add_argument("--warmups", type=int, default=1)
     result.add_argument("--timeout", type=float, default=300.0, help="whole-invocation wall limit in seconds; 0 disables it (default: 300)")
     result.add_argument("--large-timeout", type=float, default=300.0, help="wall limit in seconds for large sequential/outer-loop cases; 0 disables it (default: 300)")
@@ -500,6 +647,12 @@ def main():
         raise SystemExit("timeouts must be finite and nonnegative; 0 disables the limit")
     if args.max_threads is not None and args.max_threads <= 0:
         raise SystemExit("max-threads must be positive")
+    if args.profile == "sync-extension" and args.hosts != ["local"]:
+        raise SystemExit("sync-extension supports local collection only")
+    if args.plan_only:
+        plan = build_plan(args, os.cpu_count() or 1)
+        print(json.dumps(dict(configurations=len(plan), campaigns=dict(Counter(c.campaign for c in plan))), indent=2))
+        return
     if not args.report_only:
         for host in args.hosts:
             collect(args) if host == "local" else collect_remote(host, args)

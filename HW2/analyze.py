@@ -3,6 +3,7 @@
 import argparse
 import base64
 from collections import defaultdict
+import copy
 import csv
 import html
 import json
@@ -14,6 +15,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.colors import LogNorm
+from matplotlib.ticker import FixedLocator
 import numpy as np
 
 from benchmark import ROOT, VARIANTS, SCHEDULES, SYNC_VARIANTS, LOOPS
@@ -25,7 +27,7 @@ GROUP = ("machine", "campaign", "n", "m", "r", "variant", "layout", "dataset", "
          "schedule_j", "chunk_j", "schedule_k", "chunk_k")
 
 
-def aggregate(folder):
+def aggregate(folder, machines=None):
     """First average repetitions of one pair, then give each seed equal weight.
 
     An incomplete/timed-out seed never contributes a selectively fast partial
@@ -34,6 +36,8 @@ def aggregate(folder):
     raw, metadata = [], {}
     for path in sorted(folder.glob("*/metadata.json")):
         info = json.loads(path.read_text())
+        if machines is not None and info["hostname"] not in machines:
+            continue
         metadata[info["hostname"]] = info
         machine_raw = [json.loads(line) for line in (path.parent / "runs.jsonl").read_text().splitlines()]
         if "configurations" in info and len({row["config_id"] for row in machine_raw}) != info["configurations"]:
@@ -45,6 +49,7 @@ def aggregate(folder):
     for row in raw:
         per_config[(row["machine"], row["config_id"])].append(row)
     groups = defaultdict(list)
+    expected_repeats = defaultdict(list)
     failures = []
     for (machine, _), rows in per_config.items():
         samples = [row for row in rows if row["status"] == "OK"]
@@ -75,10 +80,15 @@ def aggregate(folder):
                 kind, _, chunk = schedule.partition(":")
                 first["schedule_"+loop] = kind
                 first["chunk_"+loop] = int(chunk) if chunk else (0 if kind == "static" else 1)
-        expected = metadata[machine]["settings"]["repeats"]
+        declared = {int(row.get("_expected_repeats", metadata[machine]["settings"]["repeats"])) for row in rows}
+        if len(declared) != 1 or min(declared) <= 0:
+            raise ValueError(f"{machine}: inconsistent repetition counts for {first['config_id']}")
+        expected = declared.pop()
         complete = (len(samples) == expected and not terminal
                     and {row["repeat"] for row in samples} == set(range(expected)))
-        groups[tuple(first.get(key) for key in GROUP)].append((complete, samples, terminal))
+        group_key = tuple(first.get(key) for key in GROUP)
+        groups[group_key].append((complete, samples, terminal))
+        expected_repeats[group_key].append(expected)
     summary = []
     for key, entries in groups.items():
         row = dict(zip(GROUP, key))
@@ -86,6 +96,7 @@ def aggregate(folder):
         values = [sample["seconds"] for samples in complete for sample in samples]
         has_error = any(event["status"] == "ERROR" for _, _, events in entries for event in events)
         row.update(series_expected=len(entries), series_complete=len(complete), samples=len(values),
+                   repeats_min=min(expected_repeats[key]), repeats_max=max(expected_repeats[key]),
                    timeouts=sum(event["status"] == "TIMEOUT" for _, _, events in entries for event in events),
                    status="ERROR" if has_error else "OK" if len(complete) == len(entries) else "PARTIAL" if complete else "TIMEOUT")
         if values:
@@ -139,7 +150,7 @@ def csv_write(path, rows):
         return
     fields = list(dict.fromkeys(key for row in rows for key in row))
     with path.open("w", newline="") as output:
-        writer = csv.DictWriter(output, fieldnames=fields, extrasaction="ignore")
+        writer = csv.DictWriter(output, fieldnames=fields, extrasaction="ignore", lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
 
@@ -148,10 +159,18 @@ def select(rows, **criteria):
     return [row for row in rows if all(row.get(key) == value for key, value in criteria.items())]
 
 
-def save_figure(figure, folder, name):
-    figure.savefig(folder / (name + ".png"), dpi=150, bbox_inches="tight")
-    tooltips = {}
+def save_figure(figure, folder, name, point_labels=None, bbox_inches="tight"):
+    figure.savefig(folder / (name + ".png"), dpi=150, bbox_inches=bbox_inches)
+    tooltips = {'_axes': [dict(scale=axis.get_yscale(), limits=list(axis.get_ylim()),
+                               major_ticks=list(map(float, axis.get_yticks())),
+                               color_limits=[list(image.get_clim()) for image in axis.images],
+                               categories=[axis.yaxis.get_major_formatter()(tick)
+                                           for tick in axis.get_yticks()] if axis.images else [])
+                          for axis in figure.axes]}
     for axis_index, axis in enumerate(figure.axes):
+        if name == 'measured_layout':
+            tooltips['_axes'][axis_index].update(x_scale=axis.get_xscale(),
+                x_limits=list(axis.get_xlim()), x_major_ticks=list(map(float, axis.get_xticks())))
         if axis.get_label() == '<colorbar>':
             continue
         unit = '×' if name == 'speedup' else ('s' if name == 'layout' else 'ms')
@@ -162,6 +181,8 @@ def save_figure(figure, folder, name):
                              'points': [[float(x), float(y)] for x, y in
                                         zip(line.get_xdata(), line.get_ydata())],
                              'label': line.get_label()}
+            if point_labels and line.get_label() in point_labels:
+                tooltips[key]['point_labels'] = point_labels[line.get_label()]
         ticks = axis.get_xticks()
         labels = [label.get_text() for label in axis.get_xticklabels()]
         for index, bar in enumerate(axis.patches):
@@ -169,9 +190,11 @@ def save_figure(figure, folder, name):
             bar.set_gid(key)
             center = bar.get_x() + bar.get_width() / 2
             category = labels[min(range(len(ticks)), key=lambda i: abs(ticks[i] - center))] if len(ticks) else ''
+            if name in ('measured_layout', 'inputs'):
+                category = category.replace('\n', '_')
             tooltips[key] = {'kind': 'bar', 'unit': unit,
                              'value': float(bar.get_height()), 'category': category}
-    figure.savefig(folder / (name + ".svg"), bbox_inches="tight",
+    figure.savefig(folder / (name + ".svg"), bbox_inches=bbox_inches,
                    metadata={'Description': json.dumps(tooltips)})
     plt.close(figure)
 
@@ -194,9 +217,10 @@ def generic_chart(summary, metadata, figures):
     save_figure(figure, figures, "comparison")
 
 
-def match_panel_scales(figure):
+def match_panel_scales(figure, *other_figures):
     """Match vertical limits and heatmap colors within each laptop pair."""
-    panels = [axis for axis in figure.axes if axis.get_label() != '<colorbar>']
+    panels = [axis for item in (figure, *other_figures) for axis in item.axes
+              if axis.get_label() != '<colorbar>']
     if not panels:
         return
     for getter, setter in (("get_ylim", "set_ylim"),):
@@ -205,6 +229,14 @@ def match_panel_scales(figure):
         upper = max(max(pair) for pair in bounds)
         for axis, pair in zip(panels, bounds):
             getattr(axis, setter)((upper, lower) if pair[0] > pair[1] else (lower, upper))
+    reference = panels[0].yaxis
+    major_ticks = reference.get_majorticklocs()
+    minor_ticks = reference.get_minorticklocs()
+    for axis in panels:
+        axis.yaxis.set_major_locator(FixedLocator(major_ticks))
+        axis.yaxis.set_minor_locator(FixedLocator(minor_ticks))
+        axis.yaxis.set_major_formatter(copy.copy(reference.get_major_formatter()))
+        axis.yaxis.set_minor_formatter(copy.copy(reference.get_minor_formatter()))
     images = [image for axis in panels for image in axis.images]
     if images:
         norm = LogNorm(vmin=min(image.norm.vmin for image in images),
@@ -213,9 +245,9 @@ def match_panel_scales(figure):
             image.set_norm(norm)
 
 
-def charts(summary, metadata, figures):
+def charts(summary, metadata, figures, save=save_figure, variant_order=None):
     variants_present = {row["variant"] for row in summary}
-    chart_variants = tuple(variant for variant in VARIANTS if variant in variants_present)
+    chart_variants = tuple(variant_order) if variant_order is not None else tuple(variant for variant in VARIANTS if variant in variants_present)
 
     def campaign_shape_label(machine, campaign):
         shapes = sorted({(row["n"], row["m"], row["r"]) for row in summary
@@ -229,7 +261,7 @@ def charts(summary, metadata, figures):
 
     def finish(figure, name):
         match_panel_scales(figure)
-        save_figure(figure, figures, name)
+        save(figure, figures, name)
         generated.append(name)
 
     # Every dimension/variant is visible; gray means incomplete or timed out.

@@ -82,7 +82,13 @@ class PlanningTests(unittest.TestCase):
         for svg in re.findall(r'<svg\b.*?</svg>', result, re.S):
             root = ET.fromstring(svg)
             series = [node for node in root.iter() if node.get('data-points')]
-            self.assertEqual(13, len(series))
+            machine = json.loads(series[0].get('data-points'))[0]['text'].split(' · ')[0]
+            expected_variants = {r['variant'] for r in summary if r['machine'] == machine
+                                 and r['campaign'] == 'dimensions' and r['dataset'] == 'random'
+                                 and r['status'] == 'OK' and r['layout'] == 'row'
+                                 and ((r['variant'] == 'seq' and r['gp'] == '1')
+                                      or (r['variant'] != 'seq' and r['gp'] == '4'))}
+            self.assertEqual(expected_variants, {node.get('data-series') for node in series})
             self.assertIn('Mean milliseconds (log scale)', ''.join(root.itertext()))
             self.assertIn('seq', {node.get('data-series') for node in series})
             self.assertTrue(any(node.get('class') == 'line-hit' for node in root.iter()))
@@ -142,7 +148,9 @@ class PlanningTests(unittest.TestCase):
             winners = [node for node in root.iter() if node.get('class') == 'column-best'
                        and node.get('data-column') == '0']
             self.assertEqual({'seq'}, {node.get('data-variant') for node in winners})
-            self.assertEqual(2, len(winners))
+            with (ROOT/'results/study/summary.csv').open() as stream:
+                machine_count = len({row['machine'] for row in csv.DictReader(stream)})
+            self.assertEqual(machine_count, len(winners))
 
 
 if __name__ == '__main__':

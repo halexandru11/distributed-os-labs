@@ -69,6 +69,64 @@ class PlanTests(unittest.TestCase):
             baseline = b.replace(config, variant="seq", budget=1, schedule="static", threads=(), overrides=())
             self.assertIn(baseline, plan)
 
+    def test_sync_extension_clones_only_frozen_reductions(self):
+        args = self.args("--profile", "sync-extension")
+        plan = b.build_plan(args, 4)
+        self.assertEqual(len(plan), 560)
+        self.assertEqual(dict(b.Counter(c.campaign for c in plan)),
+                         dict(dimensions=104, threads=96, schedules=84, layout=24, allocation=252))
+        source = json.loads(b.SYNC_SOURCE.read_text())
+        expected = []
+        for row in source:
+            if row["campaign"] in b.SYNC_CAMPAIGNS and row["variant"] in {
+                    f"{name}_reduction" for name in b.COMPARISON_ARRANGEMENTS}:
+                for method in ("atomic", "critical"):
+                    expected.append(dict(row, variant=row["variant"].removesuffix("reduction") + method))
+        expected = [row for row in expected if b.selected_sync_config(b.config_from_dict(row))]
+        self.assertEqual(json.loads(json.dumps([asdict(c) for c in plan])), expected)
+        self.assertEqual(args.repeats, 3)
+        self.assertEqual(self.args().repeats, 5)
+        self.assertEqual(len(plan), len({c.id for c in plan}))
+        self.assertFalse({c.id for c in plan} & {b.digest(row)[:20] for row in source})
+        self.assertEqual(b.build_plan(args, 4), b.build_plan(args, 128))
+
+    def test_sync_extension_preserves_host_budgets_unless_explicitly_capped(self):
+        source = json.loads(b.SYNC_SOURCE.read_text())
+        extra = [dict(row, budget=budget) for row in source
+                 if row["campaign"] == "threads" and row["budget"] == 1
+                 for budget in range(9, 33)]
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "plan.json"
+            path.write_text(json.dumps(source + extra))
+            args = self.args("--profile", "sync-extension", "--source-plan", str(path))
+            self.assertEqual(len(b.build_plan(args, 16)), 848)
+            args.max_threads = 8
+            capped = b.build_plan(args, 16)
+            self.assertEqual(len(capped), 560)
+            self.assertEqual({c.budget for c in capped if c.campaign == "allocation"}, {8})
+            self.assertEqual({c.budget for c in capped if c.campaign == "dimensions"}, {4})
+
+    def test_repeat_migration_preserves_completed_five_repeat_configs(self):
+        plan = [b.Config("test", 1, 2, 3, "parallel_k_atomic", seed=seed) for seed in range(4)]
+        settings = dict(profile="sync-extension", repeats=5, warmups=1)
+        previous = dict(settings=settings, benchmark_sha256="old", source_sha256="kernel",
+                        plan_sha256="plan", openmp_environment={}, supplemental_source_sha256="source")
+        current = dict(previous, settings=dict(settings, repeats=3), benchmark_sha256="new")
+        rows = [dict(config_id=plan[0].id, status="OK") for _ in range(5)]
+        rows += [dict(config_id=plan[1].id, status="TIMEOUT")]
+        rows += [dict(config_id=plan[2].id, status="OK") for _ in range(2)]
+        migrated = b.migrate_repeats(previous, current, plan, rows)
+        self.assertEqual(list(migrated["repeats_by_config"].values()), [5, 5, 3, 3])
+        self.assertEqual(b.completed_configs(plan, rows, migrated["repeats_by_config"]),
+                         {plan[0].id, plan[1].id})
+        rows += [dict(config_id=plan[3].id, status="OK") for _ in range(3)]
+        self.assertEqual(b.completed_configs(plan, rows, migrated["repeats_by_config"]),
+                         {plan[0].id, plan[1].id, plan[3].id})
+        with self.assertRaises(ValueError):
+            b.migrate_repeats(previous, dict(current, plan_sha256="changed"), plan, rows)
+        with self.assertRaises(ValueError):
+            b.migrate_repeats(previous, dict(current, settings=dict(settings, repeats=3, warmups=0)), plan, rows)
+
     def test_timeout_is_distinct_from_a_timing(self):
         args = self.args("--timeout", "0.000001", "--large-timeout", "0.000001")
         config = b.Config("test", 1000, 1000, 1000, "parallel_k")
