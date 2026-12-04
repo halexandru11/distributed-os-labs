@@ -1,0 +1,85 @@
+{
+  "machine": "HP-Laptop",
+  "state": "completed",
+  "pid": 7997,
+  "collector_exited": true,
+  "resume_started_utc": "2026-12-04T09:56:16.223006+00:00",
+  "finished_utc": "2026-12-04T12:04:22.472451+00:00",
+  "resume_elapsed_seconds": 7686.249445,
+  "collection_session_seconds_excluding_resume_scan": 7065.1064792,
+  "completed_invocation_wall_seconds_all_sessions": 11253.750832583946,
+  "configurations_at_resume": 1876,
+  "configurations_added_this_resume": 1807,
+  "verified_samples_added_this_resume": 9035,
+  "total_configurations": 3683,
+  "completed_configurations": 3683,
+  "verified_samples": 18415,
+  "repeats_per_configuration": 5,
+  "partial_configurations": 0,
+  "missing_configurations": 0,
+  "timeouts": 0,
+  "errors": 0,
+  "validation": "Plan and frozen source hashes match metadata. All planned configurations have exactly repeats 0 through 4, verified OK records, matching configuration fields and consistent checksums within each configuration. CSV and JSONL sample identities agree.",
+  "validated_utc": "2026-12-04T12:05:48.365986+00:00",
+  "per_campaign": {
+    "dimensions": {
+      "total": 728,
+      "completed": 728
+    },
+    "allocation": {
+      "total": 1270,
+      "completed": 1270
+    },
+    "geometry": {
+      "total": 75,
+      "completed": 75
+    },
+    "threads": {
+      "total": 485,
+      "completed": 485
+    },
+    "schedules": {
+      "total": 595,
+      "completed": 595
+    },
+    "scaling": {
+      "total": 85,
+      "completed": 85
+    },
+    "synchronization": {
+      "total": 37,
+      "completed": 37
+    },
+    "schedules_large": {
+      "total": 105,
+      "completed": 105
+    },
+    "size_sweep": {
+      "total": 140,
+      "completed": 140
+    },
+    "layout": {
+      "total": 130,
+      "completed": 130
+    },
+    "input_values": {
+      "total": 21,
+      "completed": 21
+    },
+    "layout_large": {
+      "total": 6,
+      "completed": 6
+    },
+    "dimensions_large": {
+      "total": 6,
+      "completed": 6
+    }
+  },
+  "paths": {
+    "log": "/home/mpiuser/sod/nfs-cloud/HW2/results/study-2026-11-27/collection.log",
+    "progress": "/home/mpiuser/sod/nfs-cloud/HW2/results/study-2026-11-27/HP-Laptop/progress.json",
+    "progress_log": "/home/mpiuser/sod/nfs-cloud/HW2/results/study-2026-11-27/HP-Laptop/progress.log",
+    "runs": "/home/mpiuser/sod/nfs-cloud/HW2/results/study-2026-11-27/HP-Laptop/runs.jsonl"
+  },
+  "victus_status": "Not checked during this local-only resume. Saved Victus data was not modified. Two-host completion and reporting remain pending."
+}

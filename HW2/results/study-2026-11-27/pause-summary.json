@@ -1,58 +1,56 @@
 {
   "HP-Laptop": {
-    "state": "paused",
-    "stopped_utc": "2026-11-27T12:47:39.608404+00:00",
-    "completed_configurations": 1876,
+    "state": "completed",
+    "completed_configurations": 3683,
     "total_configurations": 3683,
-    "verified_samples": 9380,
+    "verified_samples": 18415,
     "partial_configurations": 0,
     "timeouts": 0,
     "errors": 0,
-    "session_wall_seconds": 6097.946646,
     "per_campaign": {
       "dimensions": {
         "total": 728,
-        "completed": 370
+        "completed": 728
       },
       "allocation": {
         "total": 1270,
-        "completed": 648
+        "completed": 1270
       },
       "geometry": {
         "total": 75,
-        "completed": 41
+        "completed": 75
       },
       "threads": {
         "total": 485,
-        "completed": 239
+        "completed": 485
       },
       "schedules": {
         "total": 595,
-        "completed": 314
+        "completed": 595
       },
       "scaling": {
         "total": 85,
-        "completed": 48
+        "completed": 85
       },
       "synchronization": {
         "total": 37,
-        "completed": 20
+        "completed": 37
       },
       "schedules_large": {
         "total": 105,
-        "completed": 45
+        "completed": 105
       },
       "size_sweep": {
         "total": 140,
-        "completed": 70
+        "completed": 140
       },
       "layout": {
         "total": 130,
-        "completed": 63
+        "completed": 130
       },
       "input_values": {
         "total": 21,
-        "completed": 10
+        "completed": 21
       },
       "layout_large": {
         "total": 6,
@@ -60,10 +58,79 @@
       },
       "dimensions_large": {
         "total": 6,
-        "completed": 2
+        "completed": 6
       }
     },
-    "provisional_remaining_seconds": 5472.936904521605
+    "provisional_remaining_seconds": 0,
+    "finished_utc": "2026-12-04T12:04:22.472451+00:00",
+    "previous_pause": {
+      "state": "paused",
+      "stopped_utc": "2026-11-27T12:47:39.608404+00:00",
+      "completed_configurations": 1876,
+      "total_configurations": 3683,
+      "verified_samples": 9380,
+      "partial_configurations": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "session_wall_seconds": 6097.946646,
+      "per_campaign": {
+        "dimensions": {
+          "total": 728,
+          "completed": 370
+        },
+        "allocation": {
+          "total": 1270,
+          "completed": 648
+        },
+        "geometry": {
+          "total": 75,
+          "completed": 41
+        },
+        "threads": {
+          "total": 485,
+          "completed": 239
+        },
+        "schedules": {
+          "total": 595,
+          "completed": 314
+        },
+        "scaling": {
+          "total": 85,
+          "completed": 48
+        },
+        "synchronization": {
+          "total": 37,
+          "completed": 20
+        },
+        "schedules_large": {
+          "total": 105,
+          "completed": 45
+        },
+        "size_sweep": {
+          "total": 140,
+          "completed": 70
+        },
+        "layout": {
+          "total": 130,
+          "completed": 63
+        },
+        "input_values": {
+          "total": 21,
+          "completed": 10
+        },
+        "layout_large": {
+          "total": 6,
+          "completed": 6
+        },
+        "dimensions_large": {
+          "total": 6,
+          "completed": 2
+        }
+      },
+      "provisional_remaining_seconds": 5472.936904521605
+    },
+    "resume_summary": "/home/mpiuser/sod/nfs-cloud/HW2/results/study-2026-11-27/resume-summary-2026-12-04.json",
+    "resume_wall_seconds": 7686.249445
   },
   "victus": {
     "state": "paused",
@@ -150,5 +217,5 @@
     "--output",
     "/tmp/sod-hw2.Wy1lZzVn/results"
   ],
-  "limitations": "Collection paused by user schedule; full study and measured report remain pending. All defaults and frozen sources preserved. Victus raw data also remains in its remote scratch directory."
+  "limitations": "HP-Laptop collection is complete and verified. Victus status was not checked during the local-only resume; its saved data remains unchanged. Full two-host study completion and report remain pending."
 }

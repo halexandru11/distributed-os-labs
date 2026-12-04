@@ -1,63 +1,63 @@
 {
-  "updated_utc": "2026-11-27T12:47:39.608404+00:00",
-  "pid": 202703,
+  "updated_utc": "2026-12-04T12:04:21.889327+00:00",
+  "pid": 7997,
   "machine": "HP-Laptop",
-  "state": "paused",
+  "state": "completed",
   "total_configurations": 3683,
-  "completed_configurations": 1876,
-  "verified_samples": 9380,
+  "completed_configurations": 3683,
+  "verified_samples": 18415,
   "timeouts": 0,
   "errors": 0,
   "current_config": null,
   "current_started_utc": null,
-  "current_elapsed_seconds": 0,
-  "session_elapsed_seconds": 6097.423810243,
-  "completed_invocation_wall_seconds": 5214.957555862969,
-  "observed_wall_seconds_including_current": 5214.957565709968,
+  "current_elapsed_seconds": 0.0,
+  "session_elapsed_seconds": 7065.1064792,
+  "completed_invocation_wall_seconds": 11253.750832583946,
+  "observed_wall_seconds_including_current": 11253.750832583946,
   "per_campaign": {
     "dimensions": {
       "total": 728,
-      "completed": 370
+      "completed": 728
     },
     "allocation": {
       "total": 1270,
-      "completed": 648
+      "completed": 1270
     },
     "geometry": {
       "total": 75,
-      "completed": 41
+      "completed": 75
     },
     "threads": {
       "total": 485,
-      "completed": 239
+      "completed": 485
     },
     "schedules": {
       "total": 595,
-      "completed": 314
+      "completed": 595
     },
     "scaling": {
       "total": 85,
-      "completed": 48
+      "completed": 85
     },
     "synchronization": {
       "total": 37,
-      "completed": 20
+      "completed": 37
     },
     "schedules_large": {
       "total": 105,
-      "completed": 45
+      "completed": 105
     },
     "size_sweep": {
       "total": 140,
-      "completed": 70
+      "completed": 140
     },
     "layout": {
       "total": 130,
-      "completed": 63
+      "completed": 130
     },
     "input_values": {
       "total": 21,
-      "completed": 10
+      "completed": 21
     },
     "layout_large": {
       "total": 6,
@@ -65,28 +65,12 @@
     },
     "dimensions_large": {
       "total": 6,
-      "completed": 2
+      "completed": 6
     }
   },
-  "eta_remaining_seconds": 5472.936904521605,
+  "eta_remaining_seconds": 0.0,
   "eta_basis": "whole-invocation wall times; campaign/shape/variant mean, then campaign mean, then global mean",
-  "eta_stratum_coverage": 0.987825124515772,
-  "eta_uncertainty": "provisional; unmeasured thread/policy effects and timeouts may change the estimate",
-  "worst_case_remaining_seconds": 542099.999990153,
-  "pause_reason": "Scheduled boundary stop after the previous complete invocation",
-  "next_unstarted_config": {
-    "campaign": "dimensions",
-    "n": 20,
-    "m": 1000,
-    "r": 40,
-    "variant": "nested_ijk_reduction",
-    "budget": 4,
-    "schedule": "static",
-    "layout": "row",
-    "dataset": "random",
-    "seed": 1002,
-    "threads": [],
-    "overrides": [],
-    "config_id": "13bb9959632cfc2bbccd"
-  }
+  "eta_stratum_coverage": 0.0,
+  "eta_uncertainty": "uncalibrated",
+  "worst_case_remaining_seconds": 0.0
 }

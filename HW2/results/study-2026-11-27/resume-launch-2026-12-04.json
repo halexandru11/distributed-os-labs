@@ -1,0 +1,27 @@
+{
+  "pid": 7997,
+  "command": [
+    "python3",
+    "-u",
+    "/home/mpiuser/sod/nfs-cloud/HW2/benchmark.py",
+    "--profile",
+    "study",
+    "--collect-only",
+    "--hosts",
+    "local",
+    "--output",
+    "/home/mpiuser/sod/nfs-cloud/HW2/results/study-2026-11-27"
+  ],
+  "cwd": "/home/mpiuser/sod/nfs-cloud/HW2",
+  "output": "/home/mpiuser/sod/nfs-cloud/HW2/results/study-2026-11-27",
+  "host": "HP-Laptop",
+  "local_only": true,
+  "started_utc": "2026-12-04T09:56:16.223006+00:00",
+  "completed_at_resume": 1876,
+  "total_configurations": 3683,
+  "state": "completed",
+  "finished_utc": "2026-12-04T12:04:22.472451+00:00",
+  "completed_configurations": 3683,
+  "verified_samples": 18415,
+  "summary_path": "/home/mpiuser/sod/nfs-cloud/HW2/results/study-2026-11-27/resume-summary-2026-12-04.json"
+}
