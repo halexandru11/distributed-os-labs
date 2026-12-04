@@ -85,7 +85,7 @@ def chart_rows(name, summary):
         rows = [row for row in rows if tuple(int(row[k]) for k in ('n', 'm', 'r')) == allocation_form]
     if name == 'allocation':
         rows = [row for row in rows if row['variant'] != 'seq']
-        if allocation_group:
+        if allocation_group and allocation_group != "combined":
             policies = sorted({schedule(row) for row in rows})
             uniform = [p for p in policies if len(set(p.split(' / '))) == 1]
             mixed = sorted((p for p in policies if p not in uniform),

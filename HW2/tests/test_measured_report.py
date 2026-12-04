@@ -42,10 +42,10 @@ class CompletedReportTests(unittest.TestCase):
         for obsolete in ('Planificat · fără măsurători noi', 'Următoarea colectare',
                          'Limitele vechi sunt 3/30 s', 'cubul de 10,'):
             self.assertNotIn(obsolete, report)
-        for required in ('800×1200×1600', '38,400,000',
+        for required in ('800×1200×1600', '100×2400×160',
                          '10000×20×10000', 'dynamic:8 / dynamic:8 / dynamic:8',
-                         'Sincronizare, parallel_k', 'Sincronizare, collapse_jk',
-                         'Sincronizare, collapse_ijk', 'Sincronizare, nested_ijk',
+                         'parallel_k', 'collapse_jk',
+                         'collapse_ijk', 'nested_ijk',
                          'line-hit', 'data-points', 'column-best'):
             self.assertIn(required, report)
         manifest = json.loads((ROOT/'results/study/report-data.json').read_text())
@@ -53,14 +53,55 @@ class CompletedReportTests(unittest.TestCase):
         self.assertGreaterEqual(manifest['records'], 45230)
         self.assertIn(f"{manifest.get('verified_samples', 45230):,}", report)
         self.assertNotIn('class="machine-panel empty-machine"', report)
-        self.assertEqual(23, report.count('class="machine-comparison '))
+        self.assertEqual(16, report.count('class="machine-comparison '))
         self.assertIn('victus1-', report)
+
+    def test_combined_allocation_keeps_every_measurement(self):
+        import csv
+        import xml.etree.ElementTree as ET
+        with (ROOT/'results/study/summary.csv').open() as stream:
+            rows = list(csv.DictReader(stream))
+        for dimensions in ('20x1200x40', '100x2400x160'):
+            for machine in ('HP-Laptop', 'victus'):
+                path = ROOT/'figures/study-completed'/machine/f'allocation_{dimensions}_combined.svg'
+                root = ET.fromstring(path.read_text())
+                data = json.loads(root.find('.//{http://purl.org/dc/elements/1.1/}description').text)
+                bars = [v for k, v in data.items() if k.startswith('patch_data_')]
+                expected = [r for r in rows if r['machine'] == machine and r['campaign'] == 'allocation'
+                            and r['n'] == dimensions.split('x')[0] and r['dataset'] == 'random' and r['variant'] != 'seq']
+                self.assertEqual(sorted(float(r['mean_seconds'])*1000 for r in expected),
+                                 sorted(bar['value'] for bar in bars))
+                counts = {}
+                for bar in bars:
+                    counts[bar['category']] = counts.get(bar['category'], 0) + 1
+                self.assertTrue(all(count == 7 for count in counts.values()))
+                self.assertTrue(all('i,j,k=' in category for category in counts))
+
+    def test_combined_synchronization_keeps_every_measurement(self):
+        import csv
+        import xml.etree.ElementTree as ET
+        with (ROOT/'results/study/summary.csv').open() as stream:
+            rows = list(csv.DictReader(stream))
+        for machine in ('HP-Laptop', 'victus'):
+            path = ROOT/'figures/study-completed'/machine/'synchronization_combined.svg'
+            root = ET.fromstring(path.read_text())
+            data = json.loads(root.find('.//{http://purl.org/dc/elements/1.1/}description').text)
+            bars = [v for k, v in data.items() if k.startswith('patch_data_')]
+            expected = [r for r in rows if r['machine'] == machine
+                        and r['campaign'] == 'synchronization' and r['variant'] != 'seq']
+            self.assertEqual(sorted(float(r['mean_seconds'])*1000 for r in expected),
+                             sorted(bar['value'] for bar in bars))
+            counts = {}
+            for bar in bars:
+                counts[bar['category']] = counts.get(bar['category'], 0) + 1
+            self.assertEqual(12, len(counts))
+            self.assertTrue(all(count == 3 for count in counts.values()))
 
     def test_paired_charts_share_vertical_and_color_scales(self):
         import xml.etree.ElementTree as ET
         folders = ROOT/'figures/study-completed'
         paths = sorted((folders/'HP-Laptop').glob('*.svg'))
-        self.assertEqual(23, len(paths))
+        self.assertEqual(16, len(paths))
         for path in paths:
             with self.subTest(chart=path.stem):
                 scales = []

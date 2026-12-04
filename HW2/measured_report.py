@@ -105,74 +105,144 @@ def bar_chart(rows, figures, name, title, category, series, save=a.save_figure, 
     save(fig, figures, name)
 
 
+def synchronization_chart(rows, folder, save=a.save_figure):
+    arrangements = b.COMPARISON_ARRANGEMENTS
+    settings = sorted({policy(row) for row in rows})
+    categories = [(arrangement, setting) for arrangement in arrangements for setting in settings]
+    lookup = {(row['variant'], policy(row)): row for row in rows}
+    if len(lookup) != len(rows):
+        raise ValueError('Synchronization chart would combine different configurations')
+    figure, axis = plt.subplots(figsize=(16, 7.5))
+    for index, method in enumerate(('atomic', 'critical', 'reduction')):
+        matches = [lookup.get((arrangement + '_' + method, setting)) for arrangement, setting in categories]
+        bars = axis.bar(np.arange(len(categories)) + (index - 1) * .24,
+                        [row['mean_seconds'] * 1000 if row else math.nan for row in matches],
+                        width=.24, yerr=[row['stdev_seconds'] * 1000 if row else math.nan for row in matches],
+                        capsize=2, label=method)
+        for bar, (arrangement, setting) in zip(bars, categories):
+            bar._report_category = arrangement + ' · ' + setting
+    axis.set_xticks(range(len(categories)), [setting.split(' / ')[0] for _, setting in categories])
+    for index, arrangement in enumerate(arrangements):
+        left, right = index * len(settings) - .43, (index + 1) * len(settings) - .57
+        axis.plot([left, right], [-.10, -.10], transform=axis.get_xaxis_transform(),
+                  color='#8a9bac', linewidth=1, clip_on=False)
+        axis.text((left + right) / 2, -.14, arrangement, transform=axis.get_xaxis_transform(),
+                  ha='center', va='top', fontsize=11)
+        if index:
+            axis.axvline(index * len(settings) - .5, color='#c5d2df', linewidth=1)
+    axis.set(yscale='log', ylabel='Timp mediu în ms, scară logaritmică',
+             title='Costul sincronizării pe cele patru aranjamente de bucle')
+    axis.legend(loc='lower left', bbox_to_anchor=(0, 1.02), ncol=3, frameon=False)
+    axis.set_xlabel('Politica de planificare, grupată pe aranjamente de bucle', labelpad=64)
+    axis.grid(axis='y', alpha=.2)
+    figure.tight_layout()
+    save(figure, folder, 'synchronization_combined')
+
+
 def caption(rows):
     policies = sorted({policy(r) for r in rows})
     datasets = sorted({r['dataset'] for r in rows})
     series = sorted({r['series_complete'] for r in rows})
     repetitions = sorted({int(r.get(key, 5)) for r in rows for key in ('repeats_min', 'repeats_max')})
-    return (f"Forme n×m×r: {', '.join(form(s) for s in sorted({shape(r) for r in rows}))}. "
-            f"Variante: {', '.join(sorted({r['variant'] for r in rows}))}. "
-            f"GP: {', '.join(map(str, sorted({r['gp'] for r in rows})))}. "
-            f"Schedule i/j/k: {'; '.join(policies)}. B: {', '.join(sorted({r['layout'] for r in rows}))}. "
-            f"Intrări: {', '.join(datasets)}. Seed-uri per grup: {', '.join(map(str, series))}. "
-            f'Repetări per seed: {", ".join(map(str, repetitions))}; o încălzire. Limită 300 s per invocare. '
-            'Politicile și echipele buclelor secvențiale nu se aplică.')
+    def capsules(values):
+        return ', '.join(f'`{value}`' for value in values)
+
+    fields = [
+        ('Dimensiuni n × m × r', capsules('x'.join(map(str, size)) for size in sorted({shape(r) for r in rows}))),
+        ('Variante', capsules(sorted({r['variant'] for r in rows}))),
+        ('Buget de fire GP', capsules(sorted({r['gp'] for r in rows}))),
+        ('Planificare i / j / k', capsules(policies)),
+        ('Stocarea lui B', capsules(sorted({r['layout'] for r in rows}))),
+        ('Valori de intrare', capsules(datasets)),
+        ('Seed-uri per grup', capsules(series)),
+        ('Repetări per seed', capsules(repetitions) + '. O rulare de încălzire; limită de 300 s per invocare.'),
+    ]
+    return '\n'.join(f'- {label}: {value}' for label, value in fields) + (
+        '\n\nPoliticile și echipele buclelor secvențiale nu se aplică.')
+
 
 
 def findings(rows, campaign):
     rows = [r for r in rows if r['status'] == 'OK' and math.isfinite(r.get('mean_seconds', math.nan))]
     if not rows:
-        return 'Nu există încă grupuri complete pentru acest panou.'
-    notes = []
+        return 'Nu există măsurători complete pentru această comparație.'
     best = min(rows, key=lambda r: r['mean_seconds'])
-    if campaign in ('threads', 'scaling', 'schedules', 'schedules_large', 'allocation'):
-        notes.append(f"Minimul observat în acest panou este {best['variant']}, GP={best['gp']}, Ti,Tj,Tk={best['threads_i']},{best['threads_j']},{best['threads_k']}, {policy(best)}: {best['mean_seconds']*1000:.4g} ms, CV {best['cv_percent']:.1f}%.")
-    if campaign == 'size_sweep':
+    if campaign in ('dimensions', 'size_sweep', 'geometry', 'dimensions_large'):
         winners = []
         for size in sorted({shape(r) for r in rows}, key=math.prod):
-            local = [r for r in rows if shape(r)==size]
-            winners.append((size, min(local, key=lambda r:r['mean_seconds'])))
-        first = next(((size,r) for size,r in winners if r['variant'] != 'seq'), None)
-        if first:
-            notes.append(f"În secvența cu raport fix, prima dimensiune la care o variantă paralelă are media minimă este {form(first[0])}, cu {first[1]['variant']}. Aceasta este o observație pe dimensiunile măsurate, nu un prag universal.")
-    if campaign in ('dimensions', 'size_sweep', 'geometry', 'dimensions_large'):
-        table = []
-        for s in sorted({shape(r) for r in rows}, key=lambda s: (math.prod(s), s)):
-            local = [r for r in rows if shape(r) == s]
-            best = min(local, key=lambda r: r['mean_seconds'])
-            seq = next((r for r in local if r['variant'] == 'seq'), None)
-            table.append([form(s), f'{math.prod(s):,}', best['variant'], f"{best['mean_seconds']*1000:.5g}",
-                          f"{seq['mean_seconds']/best['mean_seconds']:.3f}" if seq else '', f"{best['cv_percent']:.1f}%"])
-        notes += [a.markdown_table(['Formă', 'Produse', 'Minim observat', 'Timp ms', 'Tseq / Tmin', 'CV'], table)]
+            local = [r for r in rows if shape(r) == size]
+            winners.append((size, min(local, key=lambda r: r['mean_seconds'])))
+        counts = Counter(r['variant'] for _, r in winners)
+        variant, count = counts.most_common(1)[0]
         if campaign == 'geometry':
-            for v in sorted({r['variant'] for r in rows}):
-                local = [r for r in rows if r['variant'] == v]
-                lo, hi = min(local, key=lambda r:r['mean_seconds']), max(local, key=lambda r:r['mean_seconds'])
-                notes.append(f"{v}: {form(shape(lo))} are timpul minim; {form(shape(hi))} durează de {hi['mean_seconds']/lo['mean_seconds']:.2f} ori mai mult la același număr de produse.")
-    elif campaign in ('input_values', 'inputs'):
-        for v in sorted({r['variant'] for r in rows}):
-            local = [r for r in rows if r['variant'] == v]
-            lo, hi = min(local, key=lambda r:r['mean_seconds']), max(local, key=lambda r:r['mean_seconds'])
-            spread = math.hypot(lo['stdev_seconds'], hi['stdev_seconds'])
-            gap = hi['mean_seconds']-lo['mean_seconds']
-            notes.append(f"{v}: {lo['dataset']} are media minimă, {lo['mean_seconds']*1000:.4g} ms; {hi['dataset']} are media maximă, {hi['mean_seconds']*1000:.4g} ms. Diferența este {gap/spread:.2f} ori dispersia combinată a repetărilor. CV la minim/maxim: {lo['cv_percent']:.1f}% / {hi['cv_percent']:.1f}%.")
-        notes.append('Dispersia combinată este rădăcina sumei varianțelor, nu un interval de încredere. Diferențele nu dovedesc un efect cauzal al valorilor de intrare.')
-    else:
-        table = []
-        for v in sorted({r['variant'] for r in rows if r['variant'] != 'seq'}):
-            local = [r for r in rows if r['variant'] == v]
-            best = min(local, key=lambda r:r['mean_seconds'])
-            detail = f"GP={best['gp']}; Ti,Tj,Tk={best['threads_i']},{best['threads_j']},{best['threads_k']}; {policy(best)}; B {best['layout']}"
-            table.append([v, detail, f"{best['mean_seconds']*1000:.5g}", f"{best['cv_percent']:.1f}%", f"{best['speedup']:.3f}" if 'speedup' in best else ''])
-        notes.append(a.markdown_table(['Variantă', 'Configurație cu minim observat', 'Timp ms', 'CV', 'Tseq / Tpar'], table))
-        if campaign.startswith('layout'):
-            for v in sorted({r['variant'] for r in rows}):
-                local = {r['layout']:r for r in rows if r['variant']==v}
-                notes.append(f"{v}: Trow / Ttransposed = {local['row']['mean_seconds']/local['transposed']['mean_seconds']:.3f}. Pregătirea transpunerii nu intră în timp.")
-        if campaign == 'synchronization':
-            best = min(rows, key=lambda r:r['mean_seconds'])
-            notes.append(f"În acest panou, minimul este {best['variant']}, {policy(best)}. Metodele se compară numai pentru același aranjament și aceeași politică.")
-    return '\n\n'.join(notes) + '\n\nMinimele sunt descriptive și se referă numai la configurațiile din acest grafic. CV este deviația standard a repetărilor împărțită la medie.'
+            return 'Forma matricilor contează chiar și la același număr de operații. Graficul arată cum se schimbă timpul fiecărei variante când mutăm lucrul între bucle.'
+        if campaign == 'size_sweep':
+            first = next(((size, r) for size, r in winners if r['variant'] != 'seq'), None)
+            if first:
+                return (f'Prima mărime testată la care paralelizarea câștigă este {form(first[0])}, cu `{first[1]["variant"]}`. '
+                        'Pragul poate fi diferit pentru alte forme sau alte calculatoare.')
+            return 'Varianta secvențială rămâne cea mai rapidă la toate mărimile testate.'
+        return f'`{variant}` are cel mai mic timp în {count} din cele {len(winners)} forme testate. Alegerea variantei trebuie verificată pentru forma concretă a problemei.'
+    if campaign in ('input_values', 'inputs'):
+        return ('Comparația arată timpii pentru zerouri, valori maxime și valori aleatoare. '
+                'Diferențele dintre medii nu dovedesc singure că valorile schimbă performanța, mai ales când barele de eroare sunt mari.')
+    if campaign.startswith('layout'):
+        ratios = []
+        for variant in sorted({r['variant'] for r in rows}):
+            local = {r['layout']: r for r in rows if r['variant'] == variant}
+            if 'row' in local and 'transposed' in local:
+                ratios.append((local['row']['mean_seconds'] / local['transposed']['mean_seconds'], variant))
+        if ratios:
+            ratio, variant = max(ratios)
+            return (f'Cel mai mare raport între timpul cu B pe linii și timpul cu B transpus este {ratio:.2f}, la `{variant}`. '
+                    'Comparația măsoară doar calculul. Costul transpunerii trebuie adăugat dacă B nu este deja transpus.')
+    if campaign == 'synchronization':
+        if len({r['variant'].rsplit('_', 1)[0] for r in rows}) > 1:
+            notes = []
+            for arrangement in b.COMPARISON_ARRANGEMENTS:
+                local = [r for r in rows if r['variant'].rsplit('_', 1)[0] == arrangement]
+                winner = min(local, key=lambda r: r['mean_seconds'])
+                method = winner['variant'].rsplit('_', 1)[1]
+                notes.append(f"- Pentru `{arrangement}`, cel mai mic timp observat este {winner['mean_seconds']*1000:.3g} ms, cu `{method}` și `{policy(winner).split(' / ')[0]}`.")
+            return '\n'.join(notes) + '\n\nAcestea sunt minimele dintre configurațiile testate. Diferențele mici pot ține de variația măsurătorilor.'
+        method = best['variant'].rsplit('_', 1)[1]
+        return (f'`{method}` are cel mai mic timp observat, {best["mean_seconds"]*1000:.3g} ms. '
+                'Comparați metodele la aceeași politică de planificare. Diferențele mici pot ține de variația măsurătorilor.')
+    result = f'Cel mai mic timp observat este {best["mean_seconds"]*1000:.3g} ms, cu `{best["variant"]}`'
+    if campaign in ('threads', 'scaling', 'allocation'):
+        result += f' și un buget de {best["gp"]} fire'
+    elif campaign in ('schedules', 'schedules_large'):
+        result += f' folosind `{policy(best)}`'
+    result += '.'
+    if best.get('speedup', 0) > 1:
+        result += f' Această configurație este de {best["speedup"]:.2f} ori mai rapidă decât varianta secvențială.'
+    elif 'speedup' in best and best['speedup'] > 0:
+        result += ' Nici această configurație nu depășește varianta secvențială.'
+    return result
+
+
+def section_purpose(name):
+    if name.endswith('_combined'):
+        return ('Fiecare variantă grupează trei distribuții ale firelor i, j, k. Fiecare distribuție are șapte bare, câte una pentru fiecare combinație de politici din legendă. Comparăm timpii folosind aceeași scară pe ambele calculatoare.')
+    if name.startswith('allocation_'):
+        return 'Măsurăm cum se schimbă timpul când împărțim același buget de opt fire între buclele imbricate. Comparăm repartizările, apoi politicile de planificare.'
+    if name.startswith('synchronization_'):
+        return 'Comparăm atomic, critical și reduction în patru aranjamente de bucle. Fiecare aranjament grupează politicile de planificare, iar fiecare politică are trei bare, câte una pentru fiecare metodă. Comparați metodele în cadrul aceluiași grup. Barele de eroare arată variația dintre repetări.'
+    return {
+        'dimensions': 'Căutăm varianta cea mai rapidă pentru fiecare formă a matricilor. Harta arată dacă aceeași strategie câștigă peste tot sau dacă alegerea depinde de problemă.',
+        'dimension_lines': 'Urmărim cât durează fiecare variantă pe probleme de forme și mărimi diferite. Astfel vedem unde paralelizarea reduce timpul și unde costul ei depășește câștigul.',
+        'size_sweep': 'Mărim treptat problema, păstrând proporțiile matricilor. Căutăm punctul de la care paralelizarea începe să merite.',
+        'measured_geometry': 'Păstrăm același număr de operații, dar schimbăm forma matricilor. Testul separă efectul formei de efectul volumului de calcul.',
+        'measured_dimensions_large': 'Testăm forme cu o latură foarte lungă. Vrem să vedem ce buclă merită paralelizată când lucrul este distribuit inegal între dimensiuni.',
+        'threads': 'Variem numărul de fire pentru a vedea când scade timpul și când firele suplimentare adaugă mai mult cost decât ajutor.',
+        'speedup': 'Măsurăm câștigul față de execuția secvențială pe o problemă mai mare. Un raport peste 1 înseamnă că paralelizarea este mai rapidă.',
+        'schedules': 'Comparăm felul în care OpenMP împarte iterațiile între fire pe o problemă mică. Aici costul planificării poate conta mai mult decât calculul.',
+        'measured_schedules_large': 'Repetăm comparația politicilor de planificare cu mai mult calcul. Verificăm dacă alegerea bună pentru problema mică rămâne bună și aici.',
+        'measured_layout': 'Comparăm calculul cu B stocat pe linii și cu B transpus. Testul măsoară efectul accesului la memorie, fără timpul necesar transpunerii.',
+        'layout': 'Verificăm efectul stocării lui B pe o problemă mai mare, unde accesul la memorie poate avea un cost mai vizibil. Transpunerea nu intră în timpul afișat.',
+        'inputs': 'Schimbăm valorile de intrare și păstrăm aceeași problemă. Verificăm dacă timpii diferă între zerouri, valori maxime și valori aleatoare.',
+        'measured_input_values': 'Repetăm testul valorilor de intrare pe o problemă mai mare. Comparăm diferențele de timp cu variația dintre repetări.',
+    }[name]
 
 
 def style_report_figure(figure, name):
@@ -186,13 +256,13 @@ def style_report_figure(figure, name):
         'dimensions': 'Timp pe variantă și dimensiune',
         'schedules': 'Timp pe variantă și schedule',
         'dimension_lines': 'Timp în funcție de dimensiuni',
-        'size_sweep': 'Dimensiuni cu raport fix 2:3:4',
+        'size_sweep': 'De la ce mărime merită paralelizarea?',
         'threads': 'Timp în funcție de bugetul de thread-uri',
         'speedup': 'Accelerare față de seq',
         'measured_geometry': 'Forme cu același volum de lucru',
-        'measured_dimensions_large': 'Cazurile cu dimensiunea 10000',
-        'measured_schedules_large': 'Schedule pe produsul mare',
-        'layout': 'Layout B pe produsul mare',
+        'measured_dimensions_large': 'Ce se întâmplă când o dimensiune este foarte mare?',
+        'measured_schedules_large': 'Cum împărțim lucrul pe o problemă mare?',
+        'layout': 'Ajută transpunerea și pe o problemă mare?',
         'measured_layout': 'B pe linii sau transpusă',
         'measured_input_values': 'Valorile de intrare',
         'inputs': 'Valori de intrare, 100×100×100',
@@ -230,7 +300,7 @@ def style_report_figure(figure, name):
                             ncol=2 if len(labels) > 3 else len(labels), fontsize=10,
                             frameon=False, borderaxespad=0, columnspacing=1.1,
                             handlelength=2.2, labelspacing=.6)
-        elif handles:
+        elif handles and not name.endswith('_combined'):
             axis.legend(handles, labels, fontsize=10, ncol=min(3, len(labels)))
 
 
@@ -377,31 +447,25 @@ def build(source, output, figures, additional_inputs=()):
                     excluded_machines=dict(excluded), records=len(raw), groups=len(summary), extensions=extensions,
                     verified_samples=sum(r["status"] == "OK" for r in raw))
     (output/'report-data.json').write_text(json.dumps(manifest, indent=2)+'\n')
-    lines = ['<!-- completed-study -->', '# HW2: rezultate experimentale măsurate', '',
+    lines = ['<!-- completed-study -->', '# Înmulțirea matricilor cu OpenMP', '',
              f"Campania din `{os.path.relpath(source, output)}`. Raportul folosește {', '.join(selected)}. "
              f'{sum(r["status"] == "OK" for r in raw):,} repetări verificate, {len(summary):,} grupuri agregate. '
              f'{sum(r["status"] == "ERROR" for r in raw)} erori și {sum(r["status"] == "TIMEOUT" for r in raw)} timeout-uri.', '',
-             'Cardurile de planificare au fost înlocuite cu rezultatele experimentelor colectate între 27 noiembrie și 4 decembrie 2026.', '']
+             'Comparăm strategiile de paralelizare pe două calculatoare. Fiecare secțiune explică ce măsurăm, apoi arată rezultatele și concluzia pentru fiecare calculator.', '']
     for machine, reason in excluded:
         info=json.loads((source/machine/'metadata.json').read_text())
         ids={json.loads(l)['config_id'] for l in (source/machine/'runs.jsonl').read_text().splitlines()}
         lines += [f'{machine}: {len(ids):,}/{info["configurations"]:,} configurații salvate. Campania este incompletă. Panourile Victus rămân goale pentru a arăta aranjarea comparației; datele parțiale nu intră în medii sau clasamente.', '']
     for extension in extensions:
         lines += [f"Campania suplimentară pentru {extension['machine']}: {extension['completed_configurations']}/{extension['planned_configurations']} configurații încheiate; {extension['included_configurations']} configurații incluse. Grupurile intră în grafice după încheierea tuturor seed-urilor planificate. Celulele fără măsurători rămân goale.", '']
-    lines += ['## Platforme și metodologie', '']
+    lines += ['<details>', '<summary>Cum am măsurat și pe ce calculatoare</summary>', '']
     for machine, info in metadata.items():
         cpu = {item['field'].rstrip(':'):item['data'] for item in json.loads(info['lscpu'])['lscpu']}
         lines += [f"{machine}: {cpu['Model name']}; {len(info['affinity_cpus'])} CPU logice disponibile; GCC 13.3, `-O3 -std=c11 -fopenmp`. Governor: {', '.join(info['cpu_governors'])}. Load 1 min la început/final: {info['load_start'][0]:.2f}/{info['load_end'][0]:.2f}.", '']
     lines += ['Timpii măsoară apelul nucleului cu `omp_get_wtime()`, inclusiv costurile OpenMP. Generarea, alocarea matricilor, transpunerea B și verificarea sunt în afara timerului. Aritmetică `uint64_t` modulo 2⁶⁴. `OMP_WAIT_POLICY=PASSIVE`, `OMP_DYNAMIC=FALSE`, `OMP_PROC_BIND=FALSE`.', '',
               'Media se calculează întâi pe repetările fiecărui seed, apoi pe seed-uri cu ponderi egale. Campania originală are cinci repetări. În campania suplimentară, configurațiile încheiate păstrează cele cinci repetări, iar configurațiile rămase folosesc trei repetări. Campania suplimentară folosește seed-urile random 1001, 1002 și 1003. Campania originală folosește seed-urile 1001 la 1005, cu excepția campaniilor synchronization, layout_large și dimensions_large, care folosesc seed 1001. Zeros și max folosesc câte un seed. GP este produsul echipelor active; seq folosește un fir. Barele de eroare arată deviația standard a repetărilor, nu intervale de încredere.', '',
               'Planul salvat, identificatorii tuturor configurațiilor și repetările verificate au fost validate înaintea agregării. Sistemul nu a fost izolat de celelalte aplicații. Diferențele mici și măsurătorile cu CV mare cer prudență.', '',
-              '## Acoperirea campaniilor', '']
-    counts=Counter((r['machine'], r['campaign']) for r in raw if r['status'] == 'OK')
-    configurations=defaultdict(set)
-    for row in raw:
-        configurations[(row['machine'], row['campaign'])].add(row['config_id'])
-    lines += [a.markdown_table(['Mașină', 'Campanie', 'Configurații', 'Repetări verificate'],
-              [[m,c,len(configurations[(m,c)]),n] for (m,c),n in sorted(counts.items())]), '']
+              '</details>', '']
     plt.rcParams['svg.fonttype'] = 'none'
     sections = defaultdict(list)
     pending_figures = defaultdict(list)
@@ -442,12 +506,8 @@ def build(source, output, figures, additional_inputs=()):
                 panels[campaign]=rows
                 line_chart(rows,machine_figures,campaign,f'{machine}: fixed ratio 2:3:4, GP=4; seq GP=1; static; B row', save=collect_figure)
             elif campaign=='synchronization':
-                for arrangement in b.COMPARISON_ARRANGEMENTS:
-                    name=campaign+'_'+arrangement
-                    part=[r for r in rows if r['variant'].startswith(arrangement+'_')]
-                    panels[name]=part
-                    bar_chart(part,machine_figures,name,f'{machine}: {arrangement}, 20×80×30, GP=8, B row, random',
-                              lambda r:policy(r).split(' / ')[0],lambda r:r['variant'].rsplit('_',1)[1], save=collect_figure)
+                panels['synchronization_combined'] = rows
+                synchronization_chart(rows, machine_figures, save=collect_figure)
             else:
                 name='measured_'+campaign
                 panels[name]=rows
@@ -460,20 +520,20 @@ def build(source, output, figures, additional_inputs=()):
         order=['dimensions','dimension_lines','size_sweep','measured_geometry','measured_dimensions_large','threads','speedup','schedules','measured_schedules_large',
                'measured_layout','layout','inputs','measured_input_values']
         order += [n for n in generated if n.startswith('allocation_')]
-        order += ['synchronization_'+v for v in b.COMPARISON_ARRANGEMENTS]
-        titles={'dimensions':'Dimensiuni și alegerea variantei','dimension_lines':'Dimensiunea schimbă avantajul paralelizării',
-                'size_sweep':'Dimensiuni cu raport fix 2:3:4','measured_geometry':'Forme dreptunghiulare cu volum egal',
-                'measured_dimensions_large':'Cazurile cu dimensiunea 10000','threads':'Bugetul de thread-uri',
-                'speedup':'Scalare pe matrici mai mari','schedules':'Schedule pe produsul mic','measured_schedules_large':'Schedule pe produsul mare',
-                'measured_layout':'Efectul stocării matricei B asupra timpului de calcul','layout':'Layout B pe produsul mare',
-                'inputs':'Valori de intrare pe 100×100×100','measured_input_values':'Valori de intrare pe 240×360×280'}
+        order += ['synchronization_combined']
+        titles={'dimensions':'Ce variantă alegem pentru fiecare formă?','dimension_lines':'Când ajută paralelizarea?',
+                'size_sweep':'De la ce mărime merită paralelizarea?','measured_geometry':'Contează forma la același volum de calcul?',
+                'measured_dimensions_large':'Ce se întâmplă când o dimensiune este foarte mare?','threads':'Câte fire merită folosite?',
+                'speedup':'Cât câștigăm pe o problemă mai mare?','schedules':'Cum împărțim lucrul pe o problemă mică?','measured_schedules_large':'Cum împărțim lucrul pe o problemă mare?',
+                'measured_layout':'Ajută transpunerea matricei B?','layout':'Ajută transpunerea și pe o problemă mare?',
+                'synchronization_combined':'Cum combinăm rezultatele?', 'inputs':'Contează valorile din matrici?','measured_input_values':'Contează valorile și pe o problemă mai mare?'}
         for name in order:
             rows=panels[name]
-            title=titles.get(name, 'Repartizarea thread-urilor la GP=8, '+name.removeprefix('allocation_') if name.startswith('allocation_') else 'Sincronizare, '+name.removeprefix('synchronization_'))
+            title=titles.get(name, 'Cum împărțim cele opt fire? '+name.removeprefix('allocation_') if name.startswith('allocation_') else 'Cum combinăm rezultatele? '+name.removeprefix('synchronization_'))
             if name.startswith('allocation_'):
                 parts = name.split('_')
-                family = {'uniform': 'politici uniforme', 'mixed_a': 'politici mixte, grupa 1', 'mixed_b': 'politici mixte, grupa 2'}['_'.join(parts[2:])]
-                title = 'Repartizarea thread-urilor la GP=8, '+parts[1].replace('x','×')+', '+family
+                family = {'uniform': 'politici uniforme', 'mixed_a': 'politici mixte, grupa 1', 'mixed_b': 'politici mixte, grupa 2', 'combined': 'toate politicile'}['_'.join(parts[2:])]
+                title = 'Cum împărțim cele opt fire? '+parts[1].replace('x','×')+', '+family
             path=os.path.relpath(machine_figures/(name+'.png'),output)
             sections[name].append((machine, title, rows, path))
     for name, entries in pending_figures.items():
@@ -489,16 +549,17 @@ def build(source, output, figures, additional_inputs=()):
                           bbox_inches=None if name in ('dimensions', 'schedules', 'measured_layout', 'inputs') else 'tight')
     for name, entries in sections.items():
         title = entries[0][1]
-        lines += [f'## {title}', '']
+        lines += [f'## {title}', '', section_purpose(name), '', '<details>', '<summary>Configurațiile măsurate</summary>', '']
         for machine, _, rows, _ in entries:
-            lines += [f'{machine}: '+caption(rows), '']
+            lines += [f'### {machine}', '', caption(rows), '']
+        lines += ['</details>', '']
         if len(entries) > 1 and name == 'measured_layout':
             lines += ['Panourile HP-Laptop și Victus folosesc aceeași scară verticală pentru timp, aceleași gradații și aceeași ordine a variantelor. Barele mai joase indică timpi mai mici. Spațiile fără bare indică lipsa măsurătorilor.', '']
         elif len(entries) > 1:
             lines += ['Panourile HP-Laptop și Victus folosesc aceeași scară verticală și aceleași gradații. Hărțile termice folosesc și aceeași scară de culori.', '']
         lines += [f'![{title}]({entries[0][3]})', '']
         for machine, _, rows, _ in entries:
-            lines += [f'### Constatări pentru {machine}', '',
+            lines += [f'### Ce observăm pe {machine}', '',
                       findings(rows, 'inputs' if name=='inputs' else rows[0]['campaign']), '']
     lines += ['## Date și reproducere', '',
               '[Rezumat CSV](summary.csv). [Selecția surselor](report-data.json). Datele brute și metadatele rămân în directorul campaniei, fără modificări.', '',

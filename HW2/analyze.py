@@ -193,7 +193,7 @@ def save_figure(figure, folder, name, point_labels=None, bbox_inches="tight"):
             if name in ('measured_layout', 'inputs'):
                 category = category.replace('\n', '_')
             tooltips[key] = {'kind': 'bar', 'unit': unit,
-                             'value': float(bar.get_height()), 'category': category}
+                             'value': float(bar.get_height()), 'category': getattr(bar, '_report_category', category)}
     figure.savefig(folder / (name + ".svg"), bbox_inches=bbox_inches,
                    metadata={'Description': json.dumps(tooltips)})
     plt.close(figure)
@@ -387,10 +387,12 @@ def charts(summary, metadata, figures, save=save_figure, variant_order=None):
             mixed = sorted((p for p in all_policies if p not in uniform),
                            key=lambda p: ALLOCATION_POLICIES.index(p) if p in ALLOCATION_POLICIES else len(ALLOCATION_POLICIES))
             groups = (("uniform", uniform), ("mixed_a", mixed[:2]), ("mixed_b", mixed[2:]))
+            if form in ((20, 1200, 40), (100, 2400, 160)):
+                groups = (("combined", uniform + mixed),)
             for group, settings in groups:
                 if not settings:
                     continue
-                figure, axes = plt.subplots(len(machines), 1, figsize=(14, 6*len(machines)), squeeze=False)
+                figure, axes = plt.subplots(len(machines), 1, figsize=(24 if group == "combined" else 14, (9 if group == "combined" else 6)*len(machines)), squeeze=False)
                 for axis, machine in zip(axes.flat, machines):
                     local = [r for r in rows if r["machine"] == machine]
                     labels = sorted({(r["variant"], r["threads_i"], r["threads_j"], r["threads_k"]) for r in local})
@@ -402,12 +404,34 @@ def charts(summary, metadata, figures, save=save_figure, variant_order=None):
                                        and policies(r) == setting and r["status"] == "OK"]
                             values.append(matches[0]["mean_seconds"]*1000 if matches else math.nan)
                             errors.append(matches[0]["stdev_seconds"]*1000 if matches else math.nan)
-                        axis.bar(np.arange(len(labels)) + (index-(len(settings)-1)/2)*width,
-                                 values, width=width, yerr=errors, capsize=2, label=" / ".join(setting))
-                    axis.set_xticks(range(len(labels)), [f"{v}\n{i},{j},{k}" for v,i,j,k in labels], rotation=45, ha="right", fontsize=8)
+                        bars = axis.bar(np.arange(len(labels)) + (index-(len(settings)-1)/2)*width,
+                                        values, width=width, yerr=errors, capsize=2, label=" / ".join(setting))
+                        if group == "combined":
+                            for bar, (variant, i, j, k) in zip(bars, labels):
+                                bar._report_category = f"{variant} · i,j,k={i},{j},{k}"
+                    if group == "combined":
+                        # Each variant owns three thread splits; each split owns seven bars.
+                        axis.set_xticks(range(len(labels)), [f"{i},{j},{k}" for v,i,j,k in labels], fontsize=10)
+                        for variant in dict.fromkeys(key[0] for key in labels):
+                            positions = [i for i, key in enumerate(labels) if key[0] == variant]
+                            left, right = min(positions) - .43, max(positions) + .43
+                            axis.plot([left, right], [-.10, -.10], transform=axis.get_xaxis_transform(),
+                                      color="#8a9bac", linewidth=1, clip_on=False)
+                            axis.text((left + right) / 2, -.13, variant.replace('_', '\n', 1),
+                                      transform=axis.get_xaxis_transform(), ha="center", va="top", fontsize=10)
+                            if left > 0:
+                                axis.axvline(left, color="#c5d2df", linewidth=1)
+                        axis.set_xlabel('Distribuția firelor i, j, k', labelpad=100)
+                        axis.set_xlim(-.6, len(labels)-.4)
+                    else:
+                        axis.set_xticks(range(len(labels)), [f"{v}\n{i},{j},{k}" for v,i,j,k in labels], rotation=45, ha="right", fontsize=8)
                     axis.set(yscale="log", ylabel="Mean ms, error bars = repetition SD",
                              title=f"{machine}: {form[0]}×{form[1]}×{form[2]}, GP=8, row B, random, {group}")
-                    axis.legend(fontsize=8)
+                    if group == "combined":
+                        axis.set_title('Distribuția firelor și politicile de planificare, ' + '×'.join(map(str, form)), pad=95)
+                        axis.legend(fontsize=10, ncol=4, loc="lower left", bbox_to_anchor=(0, 1.02), frameon=False)
+                    else:
+                        axis.legend(fontsize=8)
                 figure.tight_layout()
                 finish(figure, "allocation_" + "x".join(map(str, form)) + "_" + group)
 

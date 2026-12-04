@@ -212,6 +212,8 @@ def interactive_svg(path, prefix, label, summary=(), *, svg_text=None):
 
 
 def comparison_layout(name):
+    if name == 'synchronization_combined':
+        return 'stacked'
     compact = name in ('speedup', 'layout', 'measured_input_values') or name.startswith('synchronization_')
     dense = name.startswith('allocation_')
     return 'stacked' if dense else ('paired compact' if compact else 'paired roomy')
@@ -260,6 +262,26 @@ def export_report(source):
                 for path in source.parent.glob('*/metadata.json')}
     with source.with_name('summary.csv').open(newline='') as stream:
         summary = list(csv.DictReader(stream))
+
+    if measured:
+        names = {row['variant'] for row in summary}
+        names.update(('atomic', 'critical', 'reduction', 'static', 'dynamic', 'guided', 'row', 'transposed'))
+        technical = re.compile(
+            r'(?<![\w/])(?:\d+[×x]\d+[×x]\d+|'
+            + '|'.join(re.escape(name) for name in sorted(names, key=len, reverse=True))
+            + r')(?![\w/])')
+
+        def prose_text(tokens, idx, options, env):
+            text = tokens[idx].content
+            pieces, end = [], 0
+            for match in technical.finditer(text):
+                pieces.append(html.escape(text[end:match.start()]))
+                pieces.append('<code>' + html.escape(match.group().replace('×', 'x')) + '</code>')
+                end = match.end()
+            pieces.append(html.escape(text[end:]))
+            return ''.join(pieces)
+
+        md.renderer.rules['text'] = prose_text
 
     def image(tokens, idx, options, env):
         nonlocal counter
@@ -320,6 +342,17 @@ def export_report(source):
         intro, extras = future_sections()
         body = body.replace('<h2>', intro + '<h2>', 1)
         body += measured_size_view(summary, interactive_svg) + extras
+    if measured:
+        # Group each experiment with its charts and conclusions.
+        parts = re.split(r'(<h2>.*?</h2>)', body)
+        grouped = [parts[0]]
+        for index in range(1, len(parts), 2):
+            number = (index + 1) // 2
+            heading = parts[index].replace('<h2>',
+                f'<h2><span class="section-number">Secțiunea {number:02d}</span>', 1)
+            grouped.append('<details class="report-section" open><summary>' + heading
+                           + '</summary><div class="section-content">' + parts[index + 1] + '</div></details>')
+        body = ''.join(grouped)
     document = '''<!doctype html>
 <html lang="ro"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -345,6 +378,26 @@ th,td{padding:10px 12px;text-align:left;border-bottom:1px solid #dbe2e8}th{posit
 .series{transition:opacity .12s;cursor:pointer}.series.dimmed{opacity:.15}.series:focus{outline:none;filter:drop-shadow(0 0 2px #527a9e)}
 .tooltip{position:fixed;z-index:1000;pointer-events:none;white-space:pre-line;background:#142b42;color:white;padding:9px 12px;border-radius:6px;font-size:13px;box-shadow:0 3px 14px #0003;max-width:360px}.tooltip[hidden]{display:none}
 details{margin:24px 0;border:1px solid #dbe2e8;border-radius:8px;padding:12px 16px}summary{cursor:pointer;font-weight:600;color:#1261a0}details[open] summary{margin-bottom:16px}
+main:has(.report-section){background:transparent}
+.report-section{background:#fff;border:1px solid #c5d2df;border-radius:12px;padding:0;margin:64px 0;box-shadow:0 3px 12px #102d4908}
+.report-section>summary{display:flex;align-items:center;gap:20px;list-style:none;margin:0;padding:24px 28px;background:#102d49;color:white;border-radius:11px;cursor:pointer}
+.report-section>summary::-webkit-details-marker{display:none}
+.report-section>summary::after{content:'+';margin-left:auto;font-size:2rem;font-weight:400;line-height:1}
+.report-section[open]>summary{margin-bottom:0;border-radius:11px 11px 0 0}
+.report-section[open]>summary::after{content:'−'}
+.report-section>summary:hover{background:#183f60}
+.report-section>summary:focus-visible{outline:3px solid #3275af;outline-offset:4px}
+.report-section>summary h2{margin:0;color:inherit;font-size:1.65rem;line-height:1.35}
+.report-section>summary code{color:#102d49;background:#e4eff8;padding:3px 7px;border-radius:5px}
+.section-number{display:block;color:#bcd8ee;font-size:.75rem;font-weight:600;letter-spacing:.08em;margin-bottom:8px}
+.section-content{padding:12px 28px 28px}
+.section-content>h3{font-size:1rem;margin-top:28px}
+.section-content>.policy-group-title{margin:40px 0 20px;padding:18px 0 0;border-top:2px solid #c5d2df;font-size:1.3rem;color:#102d49}
+.section-content h4{font-size:1rem;margin-top:24px}
+.section-content>:last-child{margin-bottom:0}
+@media(max-width:700px){.report-section{margin:44px 0}.report-section>summary{padding:20px 16px}.report-section>summary h2{font-size:1.35rem}.section-content{padding:8px 16px 24px}}
+@media print{.report-section{box-shadow:none;margin:32px 0;border-color:#aaa}.report-section>summary{break-after:avoid;background:#edf2f7;color:#102d49}.report-section>summary::after{display:none}.section-number{color:#345d7c}}
+
 .hint{padding:12px 16px;background:#edf4fb;border-left:3px solid #3275af;font-size:.9rem}
 @media(max-width:700px){main{margin:0;padding:20px;border-radius:0}h1{font-size:1.6rem}}
 @media print{body{background:white}main{margin:0;padding:0}.series.dimmed{opacity:1}.table-scroll{max-height:none;overflow:visible;border:0}th{position:static;box-shadow:none}.chart svg{min-width:0}.hint{display:none}}
