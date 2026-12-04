@@ -1,11 +1,9 @@
 <!-- completed-study -->
 # Înmulțirea matricilor cu OpenMP
 
-Campania din `../study-2026-11-27`. Raportul folosește HP-Laptop, victus. 47,026 repetări verificate, 2,742 grupuri agregate. 0 erori și 0 timeout-uri.
+Campania din `results`. Raportul folosește HP-Laptop, victus. 47,026 repetări verificate, 2,742 grupuri agregate. 0 erori și 0 timeout-uri.
 
 Comparăm strategiile de paralelizare pe două calculatoare. Fiecare secțiune explică ce măsurăm, apoi arată rezultatele și concluzia pentru fiecare calculator.
-
-Campania suplimentară pentru HP-Laptop: 560/560 configurații încheiate; 560 configurații incluse. Grupurile intră în grafice după încheierea tuturor seed-urilor planificate. Celulele fără măsurători rămân goale.
 
 <details>
 <summary>Cum am măsurat și pe ce calculatoare</summary>
@@ -16,7 +14,7 @@ victus: 12th Gen Intel(R) Core(TM) i5-12500H; 16 CPU logice disponibile; GCC 13.
 
 Timpii măsoară apelul nucleului cu `omp_get_wtime()`, inclusiv costurile OpenMP. Generarea, alocarea matricilor, transpunerea B și verificarea sunt în afara timerului. Aritmetică `uint64_t` modulo 2⁶⁴. `OMP_WAIT_POLICY=PASSIVE`, `OMP_DYNAMIC=FALSE`, `OMP_PROC_BIND=FALSE`.
 
-Media se calculează întâi pe repetările fiecărui seed, apoi pe seed-uri cu ponderi egale. Campania originală are cinci repetări. În campania suplimentară, configurațiile încheiate păstrează cele cinci repetări, iar configurațiile rămase folosesc trei repetări. Campania suplimentară folosește seed-urile random 1001, 1002 și 1003. Campania originală folosește seed-urile 1001 la 1005, cu excepția campaniilor synchronization, layout_large și dimensions_large, care folosesc seed 1001. Zeros și max folosesc câte un seed. GP este produsul echipelor active; seq folosește un fir. Barele de eroare arată deviația standard a repetărilor, nu intervale de încredere.
+Media se calculează întâi pe repetările fiecărui seed, apoi pe seed-uri cu ponderi egale. Datele sunt reunite în câte un director pentru fiecare calculator. Numărul de repetări per configurație este păstrat în metadata.json: cinci pentru rulările inițiale, trei sau cinci pentru completările atomic/critical. Aceste completări folosesc seed-urile random 1001, 1002 și 1003. Celelalte rulări folosesc seed-urile 1001 la 1005, cu excepția campaniilor synchronization, layout_large și dimensions_large, care folosesc seed 1001. Zeros și max folosesc câte un seed. GP este produsul echipelor active; seq folosește un fir. Barele de eroare arată deviația standard a repetărilor, nu intervale de încredere.
 
 Planul salvat, identificatorii tuturor configurațiilor și repetările verificate au fost validate înaintea agregării. Sistemul nu a fost izolat de celelalte aplicații. Diferențele mici și măsurătorile cu CV mare cer prudență.
 
@@ -59,7 +57,7 @@ Politicile și echipele buclelor secvențiale nu se aplică.
 
 Panourile HP-Laptop și Victus folosesc aceeași scară verticală și aceleași gradații. Hărțile termice folosesc și aceeași scară de culori.
 
-![Ce variantă alegem pentru fiecare formă?](../../figures/study-completed/HP-Laptop/dimensions.png)
+![Ce variantă alegem pentru fiecare formă?](figures/study-completed/HP-Laptop/dimensions.png)
 
 ### Ce observăm pe HP-Laptop
 
@@ -106,7 +104,7 @@ Politicile și echipele buclelor secvențiale nu se aplică.
 
 Panourile HP-Laptop și Victus folosesc aceeași scară verticală și aceleași gradații. Hărțile termice folosesc și aceeași scară de culori.
 
-![Când ajută paralelizarea?](../../figures/study-completed/HP-Laptop/dimension_lines.png)
+![Când ajută paralelizarea?](figures/study-completed/HP-Laptop/dimension_lines.png)
 
 ### Ce observăm pe HP-Laptop
 
@@ -153,7 +151,7 @@ Politicile și echipele buclelor secvențiale nu se aplică.
 
 Panourile HP-Laptop și Victus folosesc aceeași scară verticală și aceleași gradații. Hărțile termice folosesc și aceeași scară de culori.
 
-![De la ce mărime merită paralelizarea?](../../figures/study-completed/HP-Laptop/size_sweep.png)
+![De la ce mărime merită paralelizarea?](figures/study-completed/HP-Laptop/size_sweep.png)
 
 ### Ce observăm pe HP-Laptop
 
@@ -200,7 +198,7 @@ Politicile și echipele buclelor secvențiale nu se aplică.
 
 Panourile HP-Laptop și Victus folosesc aceeași scară verticală și aceleași gradații. Hărțile termice folosesc și aceeași scară de culori.
 
-![Contează forma la același volum de calcul?](../../figures/study-completed/HP-Laptop/measured_geometry.png)
+![Contează forma la același volum de calcul?](figures/study-completed/HP-Laptop/measured_geometry.png)
 
 ### Ce observăm pe HP-Laptop
 
@@ -247,7 +245,7 @@ Politicile și echipele buclelor secvențiale nu se aplică.
 
 Panourile HP-Laptop și Victus folosesc aceeași scară verticală și aceleași gradații. Hărțile termice folosesc și aceeași scară de culori.
 
-![Ce se întâmplă când o dimensiune este foarte mare?](../../figures/study-completed/HP-Laptop/measured_dimensions_large.png)
+![Ce se întâmplă când o dimensiune este foarte mare?](figures/study-completed/HP-Laptop/measured_dimensions_large.png)
 
 ### Ce observăm pe HP-Laptop
 
@@ -294,7 +292,7 @@ Politicile și echipele buclelor secvențiale nu se aplică.
 
 Panourile HP-Laptop și Victus folosesc aceeași scară verticală și aceleași gradații. Hărțile termice folosesc și aceeași scară de culori.
 
-![Câte fire merită folosite?](../../figures/study-completed/HP-Laptop/threads.png)
+![Câte fire merită folosite?](figures/study-completed/HP-Laptop/threads.png)
 
 ### Ce observăm pe HP-Laptop
 
@@ -341,7 +339,7 @@ Politicile și echipele buclelor secvențiale nu se aplică.
 
 Panourile HP-Laptop și Victus folosesc aceeași scară verticală și aceleași gradații. Hărțile termice folosesc și aceeași scară de culori.
 
-![Cât câștigăm pe o problemă mai mare?](../../figures/study-completed/HP-Laptop/speedup.png)
+![Cât câștigăm pe o problemă mai mare?](figures/study-completed/HP-Laptop/speedup.png)
 
 ### Ce observăm pe HP-Laptop
 
@@ -388,7 +386,7 @@ Politicile și echipele buclelor secvențiale nu se aplică.
 
 Panourile HP-Laptop și Victus folosesc aceeași scară verticală și aceleași gradații. Hărțile termice folosesc și aceeași scară de culori.
 
-![Cum împărțim lucrul pe o problemă mică?](../../figures/study-completed/HP-Laptop/schedules.png)
+![Cum împărțim lucrul pe o problemă mică?](figures/study-completed/HP-Laptop/schedules.png)
 
 ### Ce observăm pe HP-Laptop
 
@@ -435,7 +433,7 @@ Politicile și echipele buclelor secvențiale nu se aplică.
 
 Panourile HP-Laptop și Victus folosesc aceeași scară verticală și aceleași gradații. Hărțile termice folosesc și aceeași scară de culori.
 
-![Cum împărțim lucrul pe o problemă mare?](../../figures/study-completed/HP-Laptop/measured_schedules_large.png)
+![Cum împărțim lucrul pe o problemă mare?](figures/study-completed/HP-Laptop/measured_schedules_large.png)
 
 ### Ce observăm pe HP-Laptop
 
@@ -482,7 +480,7 @@ Politicile și echipele buclelor secvențiale nu se aplică.
 
 Panourile HP-Laptop și Victus folosesc aceeași scară verticală pentru timp, aceleași gradații și aceeași ordine a variantelor. Barele mai joase indică timpi mai mici. Spațiile fără bare indică lipsa măsurătorilor.
 
-![Ajută transpunerea matricei B?](../../figures/study-completed/HP-Laptop/measured_layout.png)
+![Ajută transpunerea matricei B?](figures/study-completed/HP-Laptop/measured_layout.png)
 
 ### Ce observăm pe HP-Laptop
 
@@ -529,7 +527,7 @@ Politicile și echipele buclelor secvențiale nu se aplică.
 
 Panourile HP-Laptop și Victus folosesc aceeași scară verticală și aceleași gradații. Hărțile termice folosesc și aceeași scară de culori.
 
-![Ajută transpunerea și pe o problemă mare?](../../figures/study-completed/HP-Laptop/layout.png)
+![Ajută transpunerea și pe o problemă mare?](figures/study-completed/HP-Laptop/layout.png)
 
 ### Ce observăm pe HP-Laptop
 
@@ -576,7 +574,7 @@ Politicile și echipele buclelor secvențiale nu se aplică.
 
 Panourile HP-Laptop și Victus folosesc aceeași scară verticală și aceleași gradații. Hărțile termice folosesc și aceeași scară de culori.
 
-![Contează valorile din matrici?](../../figures/study-completed/HP-Laptop/inputs.png)
+![Contează valorile din matrici?](figures/study-completed/HP-Laptop/inputs.png)
 
 ### Ce observăm pe HP-Laptop
 
@@ -623,7 +621,7 @@ Politicile și echipele buclelor secvențiale nu se aplică.
 
 Panourile HP-Laptop și Victus folosesc aceeași scară verticală și aceleași gradații. Hărțile termice folosesc și aceeași scară de culori.
 
-![Contează valorile și pe o problemă mai mare?](../../figures/study-completed/HP-Laptop/measured_input_values.png)
+![Contează valorile și pe o problemă mai mare?](figures/study-completed/HP-Laptop/measured_input_values.png)
 
 ### Ce observăm pe HP-Laptop
 
@@ -670,7 +668,7 @@ Politicile și echipele buclelor secvențiale nu se aplică.
 
 Panourile HP-Laptop și Victus folosesc aceeași scară verticală și aceleași gradații. Hărțile termice folosesc și aceeași scară de culori.
 
-![Cum împărțim cele opt fire? 20×1200×40, toate politicile](../../figures/study-completed/HP-Laptop/allocation_20x1200x40_combined.png)
+![Cum împărțim cele opt fire? 20×1200×40, toate politicile](figures/study-completed/HP-Laptop/allocation_20x1200x40_combined.png)
 
 ### Ce observăm pe HP-Laptop
 
@@ -715,9 +713,9 @@ Politicile și echipele buclelor secvențiale nu se aplică.
 
 </details>
 
-Panourile HP-Laptop și Victus folosesc aceeași scară verticală și aceleași gradații.
+Panourile HP-Laptop și Victus folosesc aceeași scară verticală și aceleași gradații. Hărțile termice folosesc și aceeași scară de culori.
 
-![Cum împărțim cele opt fire? 100×2400×160, toate politicile](../../figures/study-completed/HP-Laptop/allocation_100x2400x160_combined.png)
+![Cum împărțim cele opt fire? 100×2400×160, toate politicile](figures/study-completed/HP-Laptop/allocation_100x2400x160_combined.png)
 
 ### Ce observăm pe HP-Laptop
 
@@ -737,8 +735,8 @@ Fiecare variantă grupează trei distribuții ale firelor i, j, k. Fiecare distr
 ### HP-Laptop
 
 - Dimensiuni n × m × r: `20x80x30`
-- Variante: `collapse_ijk_atomic`, `collapse_ijk_critical`, `collapse_ijk_reduction`, `collapse_jk_atomic`, `collapse_jk_critical`, `collapse_jk_reduction`, `nested_ijk_atomic`, `nested_ijk_critical`, `nested_ijk_reduction`, `parallel_k_atomic`, `parallel_k_critical`, `parallel_k_reduction`
-- Buget de fire GP: `8`
+- Variante: `collapse_ijk_atomic`, `collapse_ijk_critical`, `collapse_ijk_reduction`, `collapse_jk_atomic`, `collapse_jk_critical`, `collapse_jk_reduction`, `nested_ijk_atomic`, `nested_ijk_critical`, `nested_ijk_reduction`, `parallel_k_atomic`, `parallel_k_critical`, `parallel_k_reduction`, `seq`
+- Buget de fire GP: `1`, `8`
 - Planificare i / j / k: `dynamic:8 / dynamic:8 / dynamic:8`, `guided:8 / guided:8 / guided:8`, `static / static / static`
 - Stocarea lui B: `row`
 - Valori de intrare: `random`
@@ -750,8 +748,8 @@ Politicile și echipele buclelor secvențiale nu se aplică.
 ### victus
 
 - Dimensiuni n × m × r: `20x80x30`
-- Variante: `collapse_ijk_atomic`, `collapse_ijk_critical`, `collapse_ijk_reduction`, `collapse_jk_atomic`, `collapse_jk_critical`, `collapse_jk_reduction`, `nested_ijk_atomic`, `nested_ijk_critical`, `nested_ijk_reduction`, `parallel_k_atomic`, `parallel_k_critical`, `parallel_k_reduction`
-- Buget de fire GP: `8`
+- Variante: `collapse_ijk_atomic`, `collapse_ijk_critical`, `collapse_ijk_reduction`, `collapse_jk_atomic`, `collapse_jk_critical`, `collapse_jk_reduction`, `nested_ijk_atomic`, `nested_ijk_critical`, `nested_ijk_reduction`, `parallel_k_atomic`, `parallel_k_critical`, `parallel_k_reduction`, `seq`
+- Buget de fire GP: `1`, `8`
 - Planificare i / j / k: `dynamic:8 / dynamic:8 / dynamic:8`, `guided:8 / guided:8 / guided:8`, `static / static / static`
 - Stocarea lui B: `row`
 - Valori de intrare: `random`
@@ -762,9 +760,9 @@ Politicile și echipele buclelor secvențiale nu se aplică.
 
 </details>
 
-Panourile HP-Laptop și Victus folosesc aceeași scară verticală și aceleași gradații.
+Panourile HP-Laptop și Victus folosesc aceeași scară verticală și aceleași gradații. Hărțile termice folosesc și aceeași scară de culori.
 
-![Cum combinăm rezultatele?](../../figures/study-completed/HP-Laptop/synchronization_combined.png)
+![Cum combinăm rezultatele?](figures/study-completed/HP-Laptop/synchronization_combined.png)
 
 ### Ce observăm pe HP-Laptop
 
@@ -784,9 +782,32 @@ Acestea sunt minimele dintre configurațiile testate. Diferențele mici pot țin
 
 Acestea sunt minimele dintre configurațiile testate. Diferențele mici pot ține de variația măsurătorilor.
 
+## Concluzii
+
+Alegerea variantei, a numărului de fire și a planificării depinde de forma problemei și de calculator. Minimele de mai jos sunt cele observate pe grila testată, nu garanții pentru alte sarcini.
+
+- Paralelizarea nu compensează întotdeauna costul OpenMP. În seria cu proporții fixe, primul avantaj față de `seq` apare pe HP-Laptop, de la 80×120×160, cu `parallel_i`; pe victus, de la 40×60×80, cu `collapse_ij`. Acesta este primul punct testat favorabil, nu un prag exact.
+
+- Mai multe fire nu garantează un timp mai mic. Cele mai mici medii din campania de scalare sunt HP-Laptop: 240×360×280, `parallel_i`, GP=5, 10.5 ms, speedup 2.03×; victus: 240×360×280, `parallel_i`, GP=14, 2.61 ms, speedup 7.21×. Bugetul trebuie ales pentru sarcina concretă, nu doar după numărul de CPU logice.
+
+- Politica de planificare trebuie comparată la aceeași problemă și același GP. În campania pentru problema mai mare, minimele observate sunt HP-Laptop: 240×360×280, `parallel_i`, GP=4, `dynamic:1`, 10.7 ms; victus: 240×360×280, `collapse_ij`, GP=4, `guided:8`, 4.62 ms. Aceste rezultate nu stabilesc o politică universal câștigătoare.
+
+- Stocarea lui B poate reduce timpul nucleului. În campania de layout pentru matrici mari, cel mai mare raport Trow/Ttransposed este 5.66× pe HP-Laptop, la 800×1200×900, `parallel_i`, GP=4; 2.11× pe victus, la 800×1200×900, `seq`, GP=1. Costul pregătirii lui B transpus este exclus din măsurare și trebuie adăugat pentru o singură înmulțire.
+
+- La GP=8, repartizarea firelor între niveluri și politicile fiecărei bucle produc timpi diferiți. Același buget total nu implică același cost de creare a echipelor sau de sincronizare.
+
+- Nu există o metodă de sincronizare câștigătoare în toate comparațiile. Alegerea dintre `atomic`, `critical` și `reduction` trebuie făcută pentru aceeași variantă, distribuție a firelor și politică, pe fiecare calculator.
+
+- Diferențele dintre `zeros`, `random` și `max` nu demonstrează singure un efect al valorilor asupra performanței. Se execută aceleași bucle cu aritmetică de lățime fixă; mediile trebuie citite împreună cu deviația standard și CV.
+
+Comparațiile atomic/critical din campaniile extinse nu au încă aceeași acoperire pe ambele calculatoare. Rezultatele disponibile pe HP-Laptop nu înlocuiesc măsurătorile lipsă pe Victus.
+
+Sistemele nu au fost izolate de toate aplicațiile, iar unele medii au variabilitate mare. Pentru diferențe mici sau alegeri de configurație, se verifică CV și se repetă măsurarea în condiții comparabile înainte de a generaliza.
+
+
 ## Date și reproducere
 
-[Rezumat CSV](summary.csv). [Selecția surselor](report-data.json). Datele brute și metadatele rămân în directorul campaniei, fără modificări.
+[Rezumat CSV](results/summary.csv). [Selecția surselor](results/report-data.json). Datele brute și metadatele rămân în directorul campaniei, fără modificări.
 
 Regenerare din HW2:
 

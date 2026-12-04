@@ -128,7 +128,7 @@ def datasets(series):
     return [("random", 1001 + i) for i in range(series)] + [("zeros", 1001), ("max", 1001)]
 
 
-SYNC_SOURCE = ROOT / "results/study-2026-11-27" / socket.gethostname() / "plan.json"
+SYNC_SOURCE = ROOT / "results" / socket.gethostname() / "plan.json"
 SYNC_CAMPAIGNS = ("dimensions", "threads", "schedules", "layout", "allocation")
 KERNEL_SHA256 = "e8ef94bc1b2afc9d57fc47a909813ef8c84adb21fa4a925aa7a777caf331f8d8"
 
@@ -447,13 +447,66 @@ def migrate_repeats(previous, current, plan, rows):
     return updated
 
 
+def prepare_completion(folder, additions, current, repeats):
+    """Append missing configurations without replacing existing runs or settings."""
+    metadata_path, plan_path = folder / "metadata.json", folder / "plan.json"
+    previous = json.loads(metadata_path.read_text())
+    saved = json.loads(plan_path.read_text())
+    if digest(saved) != previous["plan_sha256"]:
+        raise ValueError("existing plan hash mismatch")
+    for key in ("hostname", "source_sha256", "openmp_environment"):
+        if previous[key] != current[key]:
+            raise ValueError(f"completion cannot change {key}")
+    for key in ("warmups", "timeout", "large_timeout"):
+        if previous["settings"][key] != current["settings"][key]:
+            raise ValueError(f"completion cannot change {key}")
+    plan = [config_from_dict(row) for row in saved]
+    ids = {c.id for c in plan}
+    if len(ids) != len(plan) or len(plan) != previous["configurations"]:
+        raise ValueError("existing configuration count mismatch")
+    if "active_config_ids" in previous:
+        raise ValueError("completion requires a unified plan without inactive configurations")
+    counts = previous.get("repeats_by_config", {c.id: previous["settings"]["repeats"] for c in plan}).copy()
+    if set(counts) != ids or any(value <= 0 for value in counts.values()):
+        raise ValueError("invalid existing repetition counts")
+    for line in (folder / "runs.jsonl").read_text().splitlines():
+        row = json.loads(line)
+        if row["config_id"] not in ids or row["machine"] != previous["hostname"]:
+            raise ValueError("unexpected existing measurement")
+    missing = []
+    for config in additions:
+        if config.id not in ids:
+            ids.add(config.id)
+            plan.append(config)
+            counts[config.id] = repeats
+            missing.append(config.id)
+    if not missing:
+        return previous, plan
+    # Preserve the previous plan and metadata; raw samples remain in place.
+    archive = folder / "collection-history" / datetime.now(timezone.utc).strftime("before-completion-%Y%m%dT%H%M%S%fZ")
+    archive.mkdir(parents=True)
+    shutil.copy2(metadata_path, archive / "metadata.json")
+    shutil.copy2(plan_path, archive / "plan.json")
+    updated = dict(previous, consolidated=True, configurations=len(plan),
+                   plan_sha256=digest([asdict(c) for c in plan]), repeats_by_config=counts)
+    updated.setdefault("completion_batches", []).append(dict(
+        added_config_ids=missing, repeats=repeats, benchmark_sha256=current["benchmark_sha256"],
+        settings=current["settings"], history=str(archive.relative_to(folder))))
+    # Metadata precedes the plan so a crash cannot leave new plan IDs with undeclared repeats.
+    for path, data in ((metadata_path, updated), (plan_path, [asdict(c) for c in plan])):
+        temporary = path.with_suffix(path.suffix + ".tmp")
+        temporary.write_text(json.dumps(data, indent=2) + "\n")
+        temporary.replace(path)
+    return updated, plan
+
+
 def collect(args):
     if args.profile == "sync-extension":
         if hashlib.sha256((ROOT / "matmul.c").read_bytes()).hexdigest() != KERNEL_SHA256:
             raise RuntimeError("frozen kernel SHA256 mismatch")
         if args.repeats not in (3, 5) or (args.warmups, args.timeout, args.large_timeout) != (1, 300, 300):
             raise ValueError("sync-extension requires 3 or 5 repeats, 1 warmup and 300s timeouts")
-        if Path(args.output).resolve() == SYNC_SOURCE.parent.parent:
+        if not args.complete_missing and Path(args.output).resolve() == SYNC_SOURCE.parent.parent:
             raise ValueError("cannot write into the frozen study")
     subprocess.run(["make", "-C", str(ROOT)], check=True)
     logical = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
@@ -465,7 +518,7 @@ def collect(args):
     folder = Path(args.output).resolve() / socket.gethostname()
     metadata_path, raw_path = folder / "metadata.json", folder / "runs.jsonl"
     previous = json.loads(metadata_path.read_text()) if metadata_path.exists() else None
-    if args.profile == "sync-extension" and previous and (args.migrate_selection or "active_config_ids" in previous):
+    if args.profile == "sync-extension" and not args.complete_missing and previous and (args.migrate_selection or "active_config_ids" in previous):
         plan = [config_from_dict(row) for row in json.loads((folder / "plan.json").read_text())]
         if not {c.id for c in target_plan} <= {c.id for c in plan}:
             raise ValueError("selected target must be contained in the retained plan")
@@ -477,7 +530,9 @@ def collect(args):
     folder.mkdir(parents=True, exist_ok=True)
     metadata_path, raw_path = folder / "metadata.json", folder / "runs.jsonl"
     rows = [json.loads(line) for line in raw_path.read_text().splitlines()] if raw_path.exists() else []
-    if metadata_path.exists():
+    if args.complete_missing:
+        info, plan = prepare_completion(folder, target_plan, info, args.repeats)
+    elif metadata_path.exists():
         previous = json.loads(metadata_path.read_text())
         if args.migrate_selection:
             if args.profile != "sync-extension":
@@ -612,6 +667,9 @@ class BenchmarkParser(argparse.ArgumentParser):
         parsed = super().parse_args(args, namespace)
         if parsed.repeats is None:
             parsed.repeats = 3 if parsed.profile == "sync-extension" else 5
+        if (parsed.profile == "sync-extension"
+                and Path(parsed.output).resolve() == (ROOT / "results").resolve()):
+            parsed.complete_missing = True
         return parsed
 
 
@@ -619,11 +677,12 @@ def parser():
     result = BenchmarkParser(description=__doc__)
     result.add_argument("--profile", choices=("smoke", "study", "full", "sync-extension"), default="study")
     result.add_argument("--source-plan", type=Path, default=SYNC_SOURCE)
+    result.add_argument("--complete-missing", action="store_true", help="append missing sync configurations directly to an existing per-machine study")
     result.add_argument("--migrate-selection", action="store_true", help="archive existing supplemental files and activate the selected arrangements/seeds/inputs")
     result.add_argument("--migrate-repeats", action="store_true", help="preserve completed five-repeat supplemental configs and use three for unfinished configs")
     result.add_argument("--plan-only", action="store_true", help="print plan counts without compiling or timing")
     result.add_argument("--hosts", nargs="+", default=["local"], help="sequential collection on local and/or SSH hosts")
-    result.add_argument("--output", type=Path, default=ROOT / "results" / "study")
+    result.add_argument("--output", type=Path, default=ROOT / "results")
     result.add_argument("--series", type=int, default=5, help="independent random matrix pairs")
     result.add_argument("--repeats", type=int, default=None, help="timings per identical pair and configuration; default 3 for sync-extension, 5 otherwise")
     result.add_argument("--warmups", type=int, default=1)
@@ -647,6 +706,8 @@ def main():
         raise SystemExit("timeouts must be finite and nonnegative; 0 disables the limit")
     if args.max_threads is not None and args.max_threads <= 0:
         raise SystemExit("max-threads must be positive")
+    if args.complete_missing and (args.profile != "sync-extension" or args.migrate_selection or args.migrate_repeats):
+        raise SystemExit("--complete-missing requires sync-extension and cannot combine with migration flags")
     if args.profile == "sync-extension" and args.hosts != ["local"]:
         raise SystemExit("sync-extension supports local collection only")
     if args.plan_only:

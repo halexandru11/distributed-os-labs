@@ -1,6 +1,6 @@
 # HW2: Metodologia studiului experimental
 
-[Utilizare și algoritmi](README.md) · [Rezultate și concluzii](results/study/report.md) · [CSV agregat](results/study/summary.csv)
+[Utilizare și algoritmi](README.md) · [Rezultate și concluzii](report.md) · [CSV agregat](results/summary.csv)
 
 ## Acoperirea cerințelor
 
@@ -97,7 +97,7 @@ Din `HW2`:
 ```bash
 # Colectare pe ambele calculatoare; apoi raport din aceleași date:
 python3 benchmark.py --hosts local HP-Laptop --collect-only
-python3 analyze.py --input results/study
+python3 analyze.py --input results
 
 # Aceeași durată maximă pentru toate procesele; director nou:
 python3 benchmark.py --timeout 10 --large-timeout 10 --collect-only \
@@ -118,28 +118,21 @@ Profilul `full` adaugă referințele seq o singură dată pentru fiecare formă/
 
 Reexecutarea unei colectări locale o reia din `runs.jsonl`. Scriptul refuză amestecarea datelor cu surse, plan, mediu OpenMP sau setări diferite. Dacă o invocare a fost întreruptă extern înainte de a finaliza sau marca TIMEOUT, probele ei incomplete sunt eliminate la reluare. Datele dintr-o colectare remote întreruptă rămân în directorul temporar indicat în mesajul de eroare și pot fi recuperate prin SSH/SCP.
 
-## Campania suplimentară pentru atomic și critical
+## Organizarea datelor pe calculator
 
-Profilul `sync-extension` folosește permanent doar `collapse_ijk` și `nested_ijk`, fiecare cu atomic și critical. Intrările random folosesc seed-urile 1001, 1002 și 1003. Cazurile zeros și max rămân doar pentru forma 100×100×100 din comparația valorilor de intrare. Fiecare configurație nouă are trei repetări după o încălzire, cu limită de 300 s per invocare.
+Toate măsurătorile active folosite în raport sunt în `results/HP-Laptop/` și `results/victus/`. Pentru fiecare calculator există un singur `plan.json`, `metadata.json`, `runs.jsonl` și `runs.csv`.
 
-Planul derivă configurațiile din `results/study-2026-11-27/<hostname>/plan.json`. Nu reexecută variantele seq sau reduction. Campaniile extinse sunt dimensions, threads, schedules, layout și allocation. Formele, politicile, layout-urile și repartizările de fire provin din planul salvat.
+Rulările atomic/critical colectate ulterior pe HP-Laptop sunt incluse în aceleași fișiere. Planul conține numai configurațiile active. `repeats_by_config` din metadate declară numărul de repetări pentru fiecare configurație, trei sau cinci. Agregarea păstrează ponderi egale între seed-uri și nu tratează o configurație de trei repetări drept incompletă.
 
-Pe HP-Laptop sunt 560 de configurații țintă. Pe Victus sunt 848 dacă păstrăm bugetele de thread-uri din planul său original, până la GP=32. Pentru aceeași comparație cu HP-Laptop, limităm campania threads la GP=8 și obținem 560 de configurații și pe Victus.
+În `HP-Laptop/collection-history/` sunt păstrate planurile și metadatele inițiale, precum și jurnalul complet al colectării ulterioare, inclusiv configurațiile inactive. Aceste fișiere documentează proveniența măsurătorilor și nu intră separat în agregare. Nu există măsurători Victus suplimentare de mutat.
+
+Raportul se regenerează din directorul unic al studiului, fără colectare nouă:
 
 ```bash
-# HP-Laptop, colectare sau reluare locală în directorul suplimentar
-python3 benchmark.py --profile sync-extension --hosts local \
-  --output results/study-sync-extension --collect-only
-
-# Victus, când rulăm local pe acel laptop, cu aceeași limită GP=8
-python3 benchmark.py --profile sync-extension --hosts local --max-threads 8 \
-  --source-plan results/study-2026-11-27/victus/plan.json \
-  --output results/study-sync-extension --collect-only
+uv run --with matplotlib --with numpy --with markdown-it-py python measured_report.py
 ```
 
-Colectările existente păstrează `plan.json` și toate rezultatele obținute. `active_config_ids` din metadata.json identifică ținta redusă; configurațiile excluse nu mai pornesc. `repeats_by_config` păstrează numărul declarat de repetări pentru fiecare configurație, inclusiv cele cinci repetări din invocările încheiate înaintea schimbării. Migrarea selecției este explicită prin `--migrate-selection` și arhivează fișierele anterioare. Nu edita manual planul sau metadatele unei colectări active.
-
-Raportul încarcă automat campania originală și `results/study-sync-extension`. Include doar configurațiile active și așteaptă încheierea tuturor seed-urilor planificate pentru un grup. Un seed incomplet sau cu timeout nu intră în clasamente. Celulele Victus fără măsurători suplimentare rămân goale.
+Pe Victus, `python3 benchmark.py --profile sync-extension --max-threads 8 --collect-only` adaugă configurațiile atomic/critical lipsă direct în `results/victus/`. Limitează comparația la GP=8, păstrează măsurătorile existente și declară trei repetări numai pentru configurațiile noi. Reluarea sare peste configurațiile încheiate. Scriptul folosește subdirectorul calculatorului curent și verifică sursa nucleului, mediul OpenMP și limitele de timp; nu creează un director separat. Planul și metadatele anterioare sunt păstrate în `collection-history/`.
 
 ## Limite asumate
 
@@ -154,14 +147,14 @@ Raportul încarcă automat campania originală și `results/study-sync-extension
 
 | Fișier | Conținut |
 | --- | --- |
-| `results/study/<host>/runs.jsonl` | toate repetările verificate și evenimentele terminale |
-| `results/study/<host>/runs.csv` | aceleași date în format importabil într-un spreadsheet |
-| `results/study/<host>/metadata.json` | hardware, software, mediu, load, momente, hash-uri |
-| `results/study/<host>/plan.json` | fiecare configurație solicitată |
-| `results/study/summary.csv` | agregare pe factori, statisticile și speedup/eficiență |
-| `results/study/failures.csv` | timeout-uri și eventuale erori, fără timpi inventați |
-| `results/study/report.md` | tabelele măsurate și concluziile |
-| `results/study/dashboard.html` | prezentare autonomă cu imagini încorporate |
+| `results/<host>/runs.jsonl` | toate repetările verificate și evenimentele terminale |
+| `results/<host>/runs.csv` | aceleași date în format importabil într-un spreadsheet |
+| `results/<host>/metadata.json` | hardware, software, mediu, load, momente, hash-uri |
+| `results/<host>/plan.json` | fiecare configurație solicitată |
+| `results/summary.csv` | agregare pe factori, statisticile și speedup/eficiență |
+| `results/failures.csv` | timeout-uri și eventuale erori, fără timpi inventați |
+| `report.md` | tabelele măsurate și concluziile |
+| `results/dashboard.html` | prezentare autonomă cu imagini încorporate |
 | `figures/study/*.png`, `*.svg` | șapte comparații vizuale, pentru prezentare și export |
 
 CSV-urile pot fi importate direct în LibreOffice/Excel, cu separator virgulă și punct zecimal. Raportul se regenerează exclusiv din datele salvate, fără relansarea experimentelor.

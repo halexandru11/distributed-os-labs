@@ -87,7 +87,8 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(args.repeats, 3)
         self.assertEqual(self.args().repeats, 5)
         self.assertEqual(len(plan), len({c.id for c in plan}))
-        self.assertFalse({c.id for c in plan} & {b.digest(row)[:20] for row in source})
+        self.assertFalse({c.id for c in plan} & {b.digest(row)[:20] for row in source
+                                                if row["variant"].endswith("_reduction")})
         self.assertEqual(b.build_plan(args, 4), b.build_plan(args, 128))
 
     def test_sync_extension_preserves_host_budgets_unless_explicitly_capped(self):

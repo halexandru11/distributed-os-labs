@@ -8,10 +8,10 @@
     "study",
     "--collect-only",
     "--output",
-    "/home/mpiuser/sod/nfs-cloud/HW2/results/study-2026-11-27"
+    "/home/mpiuser/sod/nfs-cloud/HW2/results"
   ],
   "cwd": "/home/mpiuser/sod/nfs-cloud/HW2",
-  "output": "/home/mpiuser/sod/nfs-cloud/HW2/results/study-2026-11-27",
+  "output": "/home/mpiuser/sod/nfs-cloud/HW2/results",
   "host": "HP-Laptop",
   "second_host": "victus reachable; concurrent hosts authorized by user; one invocation per host",
   "started_utc": "2026-11-27T11:06:01.454927+00:00",

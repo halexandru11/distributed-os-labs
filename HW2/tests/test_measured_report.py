@@ -37,8 +37,27 @@ class CompletedReportTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate_machine(folder)
 
+    def test_consolidated_plan_preserves_per_configuration_repeats(self):
+        plan = [asdict(b.Config('threads', 100, 100, 100, 'parallel_i', budget=gp))
+                for gp in (1, 2)]
+        counts = {b.Config(**c).id: repeats for c, repeats in zip(plan, (5, 3))}
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder/'plan.json').write_text(json.dumps(plan))
+            (folder/'metadata.json').write_text(json.dumps(dict(
+                plan_sha256=b.digest(plan), configurations=2, settings=dict(repeats=5),
+                repeats_by_config=counts)))
+            rows = [dict(config_id=cid, repeat=i, status='OK', verified=True)
+                    for cid, repeats in counts.items() for i in range(repeats)]
+            (folder/'runs.jsonl').write_text('\n'.join(map(json.dumps, rows)))
+            validate_machine(folder)
+            rows.pop()
+            (folder/'runs.jsonl').write_text('\n'.join(map(json.dumps, rows)))
+            with self.assertRaises(ValueError):
+                validate_machine(folder)
+
     def test_export_contains_results_for_every_planned_comparison(self):
-        report = (ROOT/'results/study/report.html').read_text()
+        report = (ROOT/'report.html').read_text()
         for obsolete in ('Planificat · fără măsurători noi', 'Următoarea colectare',
                          'Limitele vechi sunt 3/30 s', 'cubul de 10,'):
             self.assertNotIn(obsolete, report)
@@ -48,7 +67,7 @@ class CompletedReportTests(unittest.TestCase):
                          'collapse_ijk', 'nested_ijk',
                          'line-hit', 'data-points', 'column-best'):
             self.assertIn(required, report)
-        manifest = json.loads((ROOT/'results/study/report-data.json').read_text())
+        manifest = json.loads((ROOT/'results/report-data.json').read_text())
         self.assertEqual(['HP-Laptop', 'victus'], manifest['machines'])
         self.assertGreaterEqual(manifest['records'], 45230)
         self.assertIn(f"{manifest.get('verified_samples', 45230):,}", report)
@@ -59,7 +78,7 @@ class CompletedReportTests(unittest.TestCase):
     def test_combined_allocation_keeps_every_measurement(self):
         import csv
         import xml.etree.ElementTree as ET
-        with (ROOT/'results/study/summary.csv').open() as stream:
+        with (ROOT/'results/summary.csv').open() as stream:
             rows = list(csv.DictReader(stream))
         for dimensions in ('20x1200x40', '100x2400x160'):
             for machine in ('HP-Laptop', 'victus'):
@@ -80,7 +99,7 @@ class CompletedReportTests(unittest.TestCase):
     def test_combined_synchronization_keeps_every_measurement(self):
         import csv
         import xml.etree.ElementTree as ET
-        with (ROOT/'results/study/summary.csv').open() as stream:
+        with (ROOT/'results/summary.csv').open() as stream:
             rows = list(csv.DictReader(stream))
         for machine in ('HP-Laptop', 'victus'):
             path = ROOT/'figures/study-completed'/machine/'synchronization_combined.svg'

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Export the Markdown report and its SVG charts to one offline HTML file.
 
-Requires markdown-it-py and Matplotlib. Run: python3 export_report.py results/study/report.md
+Requires markdown-it-py and Matplotlib. Run: python3 export_report.py report.md
 """
 import argparse
 import csv
@@ -248,19 +248,23 @@ def empty_machine_chart(path, prefix, machine):
                            svg_text=ET.tostring(root, encoding='unicode'))
 
 
-def export_report(source):
+def export_report(source, data_folder=None):
+    source = source.resolve()
+    if data_folder is None:
+        data_folder = source.parent / 'results' if source.parent == Path(__file__).resolve().parent else source.parent
+    data_folder = Path(data_folder)
     md = MarkdownIt('commonmark', {'html': True}).enable('table')
     md.renderer.rules['table_open'] = lambda tokens, idx, options, env: (
         '<div class="table-scroll" tabindex="0" role="region" aria-label="Tabel cu rezultate"><table>\n')
     md.renderer.rules['table_close'] = lambda tokens, idx, options, env: '</table></div>\n'
     counter = 0
     measured = '<!-- completed-study -->' in source.read_text()
-    manifest_path = source.with_name('report-data.json')
+    manifest_path = data_folder / 'report-data.json'
     manifest = json.loads(manifest_path.read_text()) if measured and manifest_path.is_file() else {}
     empty_victus = 'victus' in manifest.get('excluded_machines', {})
     metadata = {path.parent.name: json.loads(path.read_text())
-                for path in source.parent.glob('*/metadata.json')}
-    with source.with_name('summary.csv').open(newline='') as stream:
+                for path in data_folder.glob('*/metadata.json')}
+    with (data_folder / 'summary.csv').open(newline='') as stream:
         summary = list(csv.DictReader(stream))
 
     if measured:
@@ -456,5 +460,5 @@ for (const chart of document.querySelectorAll('.chart')) {
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('source', type=Path, nargs='?', default=Path('results/study/report.md'))
+    parser.add_argument('source', type=Path, nargs='?', default=Path('report.md'))
     print(export_report(parser.parse_args().source))

@@ -47,8 +47,9 @@ def validate_machine(folder):
     if set(groups) != expected or len(expected) != info['configurations']:
         raise ValueError(f'{folder}: missing or unexpected configurations')
     for config_id, rows in groups.items():
-        if (len(rows) != info['settings']['repeats']
-                or {r['repeat'] for r in rows} != set(range(info['settings']['repeats']))
+        repeats = info.get('repeats_by_config', {}).get(config_id, info['settings']['repeats'])
+        if (len(rows) != repeats
+                or {r['repeat'] for r in rows} != set(range(repeats))
                 or any(r['status'] != 'OK' or r.get('verified') is not True for r in rows)):
             raise ValueError(f'{folder}: incomplete or unverified configuration {config_id}')
     return info
@@ -427,6 +428,69 @@ def aggregate_report_data(source, machines, additional_inputs):
         return (*a.aggregate(folder, machines=machines), manifests)
 
 
+def conclusions(summary):
+    """Summarize measured comparisons without treating observed minima as guarantees."""
+    complete = [r for r in summary if r['status'] == 'OK' and r['dataset'] == 'random']
+    machines = sorted({r['machine'] for r in complete})
+    lines = ['## Concluzii', '',
+             'Alegerea variantei, a numărului de fire și a planificării depinde de forma problemei '
+             'și de calculator. Minimele de mai jos sunt cele observate pe grila testată, nu garanții '
+             'pentru alte sarcini.', '']
+    thresholds, scaling, schedules, layouts = [], [], [], []
+    for machine in machines:
+        local = [r for r in complete if r['machine'] == machine]
+        sweep = [r for r in local if r['campaign'] == 'size_sweep' and r['layout'] == 'row']
+        for size in sorted({shape(r) for r in sweep}, key=lambda size: (math.prod(size), size)):
+            candidates = [r for r in sweep if shape(r) == size]
+            sequential = [r for r in candidates if r['variant'] == 'seq']
+            parallel = [r for r in candidates if r['variant'] != 'seq']
+            if sequential and parallel:
+                winner = min(parallel, key=lambda r: r['mean_seconds'])
+                if winner['mean_seconds'] < min(r['mean_seconds'] for r in sequential):
+                    thresholds.append(f"pe {machine}, de la {form(size)}, cu `{winner['variant']}`")
+                    break
+        candidates = [r for r in local if r['campaign'] == 'scaling' and r['variant'] != 'seq' and r['layout'] == 'row']
+        if candidates:
+            winner = min(candidates, key=lambda r: r['mean_seconds'])
+            scaling.append(f"{machine}: {form(shape(winner))}, `{winner['variant']}`, GP={winner['gp']}, "
+                           f"{winner['mean_seconds']*1000:.3g} ms, speedup {winner.get('speedup', math.nan):.2f}×")
+        candidates = [r for r in local if r['campaign'] == 'schedules_large' and r['variant'] != 'seq' and r['layout'] == 'row']
+        if candidates:
+            winner = min(candidates, key=lambda r: r['mean_seconds'])
+            schedules.append(f"{machine}: {form(shape(winner))}, `{winner['variant']}`, GP={winner['gp']}, "
+                             f"`{policy(winner).split(' / ')[0]}`, {winner['mean_seconds']*1000:.3g} ms")
+        candidates = [r for r in local if r['campaign'] == 'layout_large']
+        pairs = defaultdict(dict)
+        for row in candidates:
+            pairs[(shape(row), row['variant'], row['gp'])][row['layout']] = row
+        ratios = [(pair['row']['mean_seconds']/pair['transposed']['mean_seconds'], key)
+                  for key, pair in pairs.items() if 'row' in pair and 'transposed' in pair]
+        if ratios:
+            ratio, (size, variant, gp) = max(ratios)
+            layouts.append(f"{ratio:.2f}× pe {machine}, la {form(size)}, `{variant}`, GP={gp}")
+    if thresholds:
+        lines += ['- Paralelizarea nu compensează întotdeauna costul OpenMP. În seria cu proporții fixe, '
+                  'primul avantaj față de `seq` apare ' + '; '.join(thresholds) + '. Acesta este primul punct testat favorabil, nu un prag exact.', '']
+    if scaling:
+        lines += ['- Mai multe fire nu garantează un timp mai mic. Cele mai mici medii din campania de scalare sunt ' + '; '.join(scaling) + '. Bugetul trebuie ales pentru sarcina concretă, nu doar după numărul de CPU logice.', '']
+    if schedules:
+        lines += ['- Politica de planificare trebuie comparată la aceeași problemă și același GP. În campania pentru problema mai mare, minimele observate sunt ' + '; '.join(schedules) + '. Aceste rezultate nu stabilesc o politică universal câștigătoare.', '']
+    if layouts:
+        lines += ['- Stocarea lui B poate reduce timpul nucleului. În campania de layout pentru matrici mari, cel mai mare raport Trow/Ttransposed este ' + '; '.join(layouts) + '. Costul pregătirii lui B transpus este exclus din măsurare și trebuie adăugat pentru o singură înmulțire.', '']
+    lines += ['- La GP=8, repartizarea firelor între niveluri și politicile fiecărei bucle produc timpi diferiți. Același buget total nu implică același cost de creare a echipelor sau de sincronizare.', '',
+              '- Nu există o metodă de sincronizare câștigătoare în toate comparațiile. Alegerea dintre `atomic`, `critical` și `reduction` trebuie făcută pentru aceeași variantă, distribuție a firelor și politică, pe fiecare calculator.', '',
+              '- Diferențele dintre `zeros`, `random` și `max` nu demonstrează singure un efect al valorilor asupra performanței. Se execută aceleași bucle cu aritmetică de lățime fixă; mediile trebuie citite împreună cu deviația standard și CV.', '']
+    coverage = {machine: {r['variant'] for r in complete if r['machine'] == machine
+                         and r['campaign'] in b.SYNC_CAMPAIGNS and r['variant'].endswith(('_atomic', '_critical'))}
+                for machine in machines}
+    if len({frozenset(variants) for variants in coverage.values()}) > 1:
+        lines += ['Comparațiile atomic/critical din campaniile extinse nu au încă aceeași acoperire pe ambele calculatoare. Rezultatele disponibile pe HP-Laptop nu înlocuiesc măsurătorile lipsă pe Victus.', '']
+    lines += ['Sistemele nu au fost izolate de toate aplicațiile, iar unele medii au variabilitate mare. '
+              'Pentru diferențe mici sau alegeri de configurație, se verifică CV și se repetă măsurarea '
+              'în condiții comparabile înainte de a generaliza.', '']
+    return '\n'.join(lines)
+
+
 def build(source, output, figures, additional_inputs=()):
     selected, excluded = [], []
     for path in sorted(source.glob('*/metadata.json')):
@@ -441,12 +505,13 @@ def build(source, output, figures, additional_inputs=()):
     raw, metadata, summary, failures, extensions = aggregate_report_data(source, selected, additional_inputs)
     output.mkdir(parents=True, exist_ok=True)
     figures.mkdir(parents=True, exist_ok=True)
-    a.csv_write(output/'summary.csv', summary)
-    a.csv_write(output/'failures.csv', failures)
-    manifest = dict(source=os.path.relpath(source, output), machines=selected,
+    data_output = source if output == b.ROOT else output
+    a.csv_write(data_output/'summary.csv', summary)
+    a.csv_write(data_output/'failures.csv', failures)
+    manifest = dict(source=os.path.relpath(source, data_output), machines=selected,
                     excluded_machines=dict(excluded), records=len(raw), groups=len(summary), extensions=extensions,
                     verified_samples=sum(r["status"] == "OK" for r in raw))
-    (output/'report-data.json').write_text(json.dumps(manifest, indent=2)+'\n')
+    (data_output/'report-data.json').write_text(json.dumps(manifest, indent=2)+'\n')
     lines = ['<!-- completed-study -->', '# Înmulțirea matricilor cu OpenMP', '',
              f"Campania din `{os.path.relpath(source, output)}`. Raportul folosește {', '.join(selected)}. "
              f'{sum(r["status"] == "OK" for r in raw):,} repetări verificate, {len(summary):,} grupuri agregate. '
@@ -463,7 +528,7 @@ def build(source, output, figures, additional_inputs=()):
         cpu = {item['field'].rstrip(':'):item['data'] for item in json.loads(info['lscpu'])['lscpu']}
         lines += [f"{machine}: {cpu['Model name']}; {len(info['affinity_cpus'])} CPU logice disponibile; GCC 13.3, `-O3 -std=c11 -fopenmp`. Governor: {', '.join(info['cpu_governors'])}. Load 1 min la început/final: {info['load_start'][0]:.2f}/{info['load_end'][0]:.2f}.", '']
     lines += ['Timpii măsoară apelul nucleului cu `omp_get_wtime()`, inclusiv costurile OpenMP. Generarea, alocarea matricilor, transpunerea B și verificarea sunt în afara timerului. Aritmetică `uint64_t` modulo 2⁶⁴. `OMP_WAIT_POLICY=PASSIVE`, `OMP_DYNAMIC=FALSE`, `OMP_PROC_BIND=FALSE`.', '',
-              'Media se calculează întâi pe repetările fiecărui seed, apoi pe seed-uri cu ponderi egale. Campania originală are cinci repetări. În campania suplimentară, configurațiile încheiate păstrează cele cinci repetări, iar configurațiile rămase folosesc trei repetări. Campania suplimentară folosește seed-urile random 1001, 1002 și 1003. Campania originală folosește seed-urile 1001 la 1005, cu excepția campaniilor synchronization, layout_large și dimensions_large, care folosesc seed 1001. Zeros și max folosesc câte un seed. GP este produsul echipelor active; seq folosește un fir. Barele de eroare arată deviația standard a repetărilor, nu intervale de încredere.', '',
+              'Media se calculează întâi pe repetările fiecărui seed, apoi pe seed-uri cu ponderi egale. Datele sunt reunite în câte un director pentru fiecare calculator. Numărul de repetări per configurație este păstrat în metadata.json: cinci pentru rulările inițiale, trei sau cinci pentru completările atomic/critical. Aceste completări folosesc seed-urile random 1001, 1002 și 1003. Celelalte rulări folosesc seed-urile 1001 la 1005, cu excepția campaniilor synchronization, layout_large și dimensions_large, care folosesc seed 1001. Zeros și max folosesc câte un seed. GP este produsul echipelor active; seq folosește un fir. Barele de eroare arată deviația standard a repetărilor, nu intervale de încredere.', '',
               'Planul salvat, identificatorii tuturor configurațiilor și repetările verificate au fost validate înaintea agregării. Sistemul nu a fost izolat de celelalte aplicații. Diferențele mici și măsurătorile cu CV mare cer prudență.', '',
               '</details>', '']
     plt.rcParams['svg.fonttype'] = 'none'
@@ -476,7 +541,7 @@ def build(source, output, figures, additional_inputs=()):
         # Detach the pyplot manager while retaining the figure for paired scaling.
         plt.close(figure)
 
-    variants = tuple(v for v in a.VARIANTS if any(r['variant'] == v and r['campaign'] != 'synchronization' for r in summary))
+    variants = tuple(v for v in dict.fromkeys(a.VARIANTS + b.SYNC_VARIANTS) if any(r['variant'] == v and r['campaign'] != 'synchronization' for r in summary))
     if extensions:
         selected_variants = tuple(v for extension in extensions for v in extension['variants'])
         variants = tuple(dict.fromkeys(variants + selected_variants))
@@ -561,20 +626,20 @@ def build(source, output, figures, additional_inputs=()):
         for machine, _, rows, _ in entries:
             lines += [f'### Ce observăm pe {machine}', '',
                       findings(rows, 'inputs' if name=='inputs' else rows[0]['campaign']), '']
-    lines += ['## Date și reproducere', '',
-              '[Rezumat CSV](summary.csv). [Selecția surselor](report-data.json). Datele brute și metadatele rămân în directorul campaniei, fără modificări.', '',
+    lines += [conclusions(summary), '', '## Date și reproducere', '',
+              f'[Rezumat CSV]({os.path.relpath(data_output/"summary.csv", output)}). [Selecția surselor]({os.path.relpath(data_output/"report-data.json", output)}). Datele brute și metadatele rămân în directorul campaniei, fără modificări.', '',
               'Regenerare din HW2:', '', '```bash',
               'uv run --with matplotlib --with numpy --with markdown-it-py python measured_report.py', '```', '']
     (output/'report.md').write_text('\n'.join(lines))
-    export_report(output/'report.md')
+    export_report(output/'report.md', data_folder=data_output)
     print(f'{len(raw)} verified samples; {len(summary)} groups; report: {output / "report.html"}')
 
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--input',type=Path,default=b.ROOT/'results/study-2026-11-27')
-    parser.add_argument('--output',type=Path,default=b.ROOT/'results/study')
+    parser.add_argument('--input',type=Path,default=b.ROOT/'results')
+    parser.add_argument('--output',type=Path,default=b.ROOT)
     parser.add_argument('--figures',type=Path,default=b.ROOT/'figures/study-completed')
-    parser.add_argument('--additional-input', type=Path, nargs='*', default=[b.ROOT/'results/study-sync-extension'])
+    parser.add_argument('--additional-input', type=Path, nargs='*', default=[])
     args=parser.parse_args()
     build(args.input.resolve(),args.output.resolve(),args.figures.resolve(), [p.resolve() for p in args.additional_input])

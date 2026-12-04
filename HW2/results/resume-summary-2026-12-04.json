@@ -76,10 +76,10 @@
     }
   },
   "paths": {
-    "log": "/home/mpiuser/sod/nfs-cloud/HW2/results/study-2026-11-27/collection.log",
-    "progress": "/home/mpiuser/sod/nfs-cloud/HW2/results/study-2026-11-27/HP-Laptop/progress.json",
-    "progress_log": "/home/mpiuser/sod/nfs-cloud/HW2/results/study-2026-11-27/HP-Laptop/progress.log",
-    "runs": "/home/mpiuser/sod/nfs-cloud/HW2/results/study-2026-11-27/HP-Laptop/runs.jsonl"
+    "log": "/home/mpiuser/sod/nfs-cloud/HW2/results/collection.log",
+    "progress": "/home/mpiuser/sod/nfs-cloud/HW2/results/HP-Laptop/progress.json",
+    "progress_log": "/home/mpiuser/sod/nfs-cloud/HW2/results/HP-Laptop/progress.log",
+    "runs": "/home/mpiuser/sod/nfs-cloud/HW2/results/HP-Laptop/runs.jsonl"
   },
   "victus_status": "Not checked during this local-only resume. Saved Victus data was not modified. Two-host completion and reporting remain pending."
 }

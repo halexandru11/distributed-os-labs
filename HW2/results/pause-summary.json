@@ -129,7 +129,7 @@
       },
       "provisional_remaining_seconds": 5472.936904521605
     },
-    "resume_summary": "/home/mpiuser/sod/nfs-cloud/HW2/results/study-2026-11-27/resume-summary-2026-12-04.json",
+    "resume_summary": "/home/mpiuser/sod/nfs-cloud/HW2/results/resume-summary-2026-12-04.json",
     "resume_wall_seconds": 7686.249445
   },
   "victus": {
@@ -200,7 +200,7 @@
   },
   "resume_local": [
     "sh",
-    "/home/mpiuser/sod/nfs-cloud/HW2/results/study-2026-11-27/resume.sh"
+    "/home/mpiuser/sod/nfs-cloud/HW2/results/resume.sh"
   ],
   "resume_victus": [
     "ssh",

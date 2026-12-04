@@ -80,7 +80,7 @@ def aggregate(folder, machines=None):
                 kind, _, chunk = schedule.partition(":")
                 first["schedule_"+loop] = kind
                 first["chunk_"+loop] = int(chunk) if chunk else (0 if kind == "static" else 1)
-        declared = {int(row.get("_expected_repeats", metadata[machine]["settings"]["repeats"])) for row in rows}
+        declared = {int(row.get("_expected_repeats", metadata[machine].get("repeats_by_config", {}).get(first["config_id"], metadata[machine]["settings"]["repeats"]))) for row in rows}
         if len(declared) != 1 or min(declared) <= 0:
             raise ValueError(f"{machine}: inconsistent repetition counts for {first['config_id']}")
         expected = declared.pop()
@@ -535,7 +535,7 @@ def report(folder, figures, raw, metadata, summary, failures, generated):
     from benchmark import SHAPES
     lines = ["# HW2 — Rezultate experimentale măsurate", "",
              "Datele provin exclusiv din execuțiile salvate în subdirectoarele fiecărei mașini. "
-             "Regenerare: `python3 HW2/analyze.py --input HW2/results/study`.", "",
+             "Regenerare: `python3 HW2/analyze.py --input HW2/results`.", "",
              "## Platforme și metodologie", ""]
     hardware = []
     for machine, info in sorted(metadata.items()):
@@ -749,10 +749,14 @@ def generic_report(folder, figures, raw, metadata, summary, failures, generated)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input", type=Path, default=ROOT / "results" / "study")
+    parser.add_argument("--input", type=Path, default=ROOT / "results")
     parser.add_argument("--figures", type=Path)
     args = parser.parse_args()
     folder = args.input.resolve()
+    if folder == (ROOT / "results").resolve():
+        from measured_report import build
+        build(folder, ROOT, (args.figures or ROOT / "figures" / "study-completed").resolve())
+        return
     figures = (args.figures or ROOT / "figures" / folder.name).resolve()
     raw, metadata, summary, failures = aggregate(folder)
     csv_write(folder / "summary.csv", summary)

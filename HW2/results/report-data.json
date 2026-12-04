@@ -1,0 +1,12 @@
+{
+  "source": ".",
+  "machines": [
+    "HP-Laptop",
+    "victus"
+  ],
+  "excluded_machines": {},
+  "records": 47026,
+  "groups": 2742,
+  "extensions": [],
+  "verified_samples": 47026
+}

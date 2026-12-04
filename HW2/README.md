@@ -4,7 +4,7 @@ Rezolvarea [temei 2](https://edu.info.uaic.ro/sisteme-de-operare-distribuite/SOD
 
 - [Exemple de rulare](USAGE.md) și [vizualizare interactivă](USAGE.html).
 - [Metodologia și reproducerea studiului](EXPERIMENTS.md).
-- [Raport](results/study/report.md), [prezentare HTML](results/study/report.html), [date CSV](results/study/summary.csv) și [grafice PNG/SVG](figures/study-completed/).
+- [Raport](report.md), [prezentare HTML](report.html), [date CSV](results/summary.csv) și [grafice PNG/SVG](figures/study-completed/).
 
 ## Compilare și rulare
 
@@ -74,12 +74,14 @@ Matricile folosesc `uint64_t`, cu aritmetică modulo 2⁶⁴. Opțiunea `--datas
 
 ## Benchmark-uri, raport și teste
 
+Datele folosite în raport sunt reunite în `results/HP-Laptop/` și `results/victus/`. Fiecare director conține planul, metadatele și toate măsurătorile active ale calculatorului. Numărul de repetări per configurație este păstrat în `metadata.json`.
+
 ```bash
 # Colectarea studiului pe ambele calculatoare
 python3 benchmark.py --hosts local HP-Laptop --collect-only
 
-# Completarea atomic/critical, local, cu planul redus și trei repetări
-python3 benchmark.py --profile sync-extension --hosts local --collect-only --output results/study-sync-extension
+# Doar pe victus: completează atomic/critical direct în directorul său existent
+python3 benchmark.py --profile sync-extension --max-threads 8 --collect-only
 
 # Regenerarea raportului din datele existente
 python3 measured_report.py

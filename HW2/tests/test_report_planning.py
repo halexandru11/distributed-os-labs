@@ -53,7 +53,7 @@ class PlanningTests(unittest.TestCase):
     def test_measured_size_view_includes_rectangles_in_work_order(self):
         import re
         import xml.etree.ElementTree as ET
-        with (ROOT/'results/study/summary.csv').open() as stream:
+        with (ROOT/'results/summary.csv').open() as stream:
             summary = list(csv.DictReader(stream))
         result = p.measured_size_view(summary)
         for svg in re.findall(r'<svg\b.*?</svg>', result, re.S):
@@ -76,7 +76,7 @@ class PlanningTests(unittest.TestCase):
         import re
         import xml.etree.ElementTree as ET
         from export_report import interactive_svg
-        with (ROOT/'results/study/summary.csv').open() as stream:
+        with (ROOT/'results/summary.csv').open() as stream:
             summary = list(csv.DictReader(stream))
         result = p.measured_size_view(summary, interactive_svg)
         for svg in re.findall(r'<svg\b.*?</svg>', result, re.S):
@@ -102,7 +102,7 @@ class PlanningTests(unittest.TestCase):
                     self.assertIn(f"{float(match['mean_seconds'])*1000:.8g} ms", point['text'])
 
     @unittest.skipUnless(importlib.util.find_spec('matplotlib'), 'requires Matplotlib')
-    def test_expanded_allocation_generates_three_policy_panels_per_shape(self):
+    def test_expanded_allocation_keeps_all_policies_in_one_panel_per_shape(self):
         import analyze
         rows = []
         for form in b.ALLOCATION_SHAPES:
@@ -117,24 +117,25 @@ class PlanningTests(unittest.TestCase):
                 rows.append(row)
         with tempfile.TemporaryDirectory() as folder:
             generated = analyze.charts(rows, {'test': {}}, Path(folder))
-            self.assertEqual(6, len(generated))
+            self.assertEqual(len(b.ALLOCATION_SHAPES), len(generated))
+            import xml.etree.ElementTree as ET
+            import json
             for form in b.ALLOCATION_SHAPES:
-                prefix = 'allocation_' + 'x'.join(map(str, form)) + '_'
-                self.assertEqual({prefix+'uniform', prefix+'mixed_a', prefix+'mixed_b'},
-                                 {name for name in generated if name.startswith(prefix)})
-            uniform = (Path(folder)/'allocation_20x1200x40_uniform.svg').read_text()
-            self.assertIn('dynamic:8 / dynamic:8 / dynamic:8', uniform)
-            self.assertIn('guided:8 / guided:8 / guided:8', uniform)
-            mixed = (Path(folder)/'allocation_20x1200x40_mixed_a.svg').read_text()
-            self.assertIn('static:8 / dynamic:8 / guided:8', mixed)
-            self.assertNotIn('guided:8 / static:8 / dynamic:8', mixed)
+                name = 'allocation_' + 'x'.join(map(str, form)) + '_combined'
+                self.assertIn(name, generated)
+                root = ET.fromstring((Path(folder)/(name+'.svg')).read_text())
+                data = json.loads(root.find('.//{http://purl.org/dc/elements/1.1/}description').text)
+                bars = [v for k, v in data.items() if k.startswith('patch_data_')]
+                self.assertEqual(len(b.ALLOCATION_POLICIES), len(bars))
+                self.assertEqual(sorted(.01*(i+1)*1000 for i in range(len(b.ALLOCATION_POLICIES))),
+                                 sorted(bar['value'] for bar in bars))
 
     def test_export_preserves_historical_winners_and_separates_plans(self):
         from export_report import export_report
         with tempfile.TemporaryDirectory() as folder:
             source = Path(folder) / 'report.md'
             source.write_text(f'# Test\n\n## Dimensions\n\n![Dimensions]({ROOT}/figures/study/dimensions.png)\n')
-            source.with_name('summary.csv').write_bytes((ROOT/'results/study/summary.csv').read_bytes())
+            source.with_name('summary.csv').write_bytes((ROOT/'results/summary.csv').read_bytes())
             result = export_report(source).read_text()
             self.assertIn('Planificat · fără măsurători noi', result)
             self.assertIn('300 s per invocare', result)
@@ -148,7 +149,7 @@ class PlanningTests(unittest.TestCase):
             winners = [node for node in root.iter() if node.get('class') == 'column-best'
                        and node.get('data-column') == '0']
             self.assertEqual({'seq'}, {node.get('data-variant') for node in winners})
-            with (ROOT/'results/study/summary.csv').open() as stream:
+            with (ROOT/'results/summary.csv').open() as stream:
                 machine_count = len({row['machine'] for row in csv.DictReader(stream)})
             self.assertEqual(machine_count, len(winners))
 
